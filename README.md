@@ -2,7 +2,7 @@
 
 English | [简体中文](README_zh.md)
 
-SolTTS is a self-hosted text-to-speech engine built on ONNX Runtime and .NET 10. It runs GPT-SoVITS V1 models natively with no Python runtime dependency, and ships with a WebUI, HTTP API, CLI, and embeddable C# SDK.
+SolTTS is a self-hosted text-to-speech engine built on ONNX Runtime and .NET 10. It runs converted GPT-SoVITS v2ProPlus ONNX models natively with no Python runtime dependency, and ships with a WebUI, HTTP API, CLI, and embeddable C# SDK.
 
 ## Capabilities
 
@@ -11,7 +11,7 @@ SolTTS is a self-hosted text-to-speech engine built on ONNX Runtime and .NET 10.
 - **Mixed-language G2P**: Chinese/English and Chinese/Japanese code-switching in the same utterance.
 - **Emotion guidance**: 19-label emotion control via speaker-embedding direction vectors (`τ`), supporting weighted blends (e.g. `happy:0.6,shy:0.4`) and optional speaking-rate presets without emotional reference audio. See [docs/EMOTION_CONTROL.md](docs/EMOTION_CONTROL.md).
 - **Hybrid GPU acceleration**: runs the VITS vocoder on GPU via [onnxruntime-ggml](https://github.com/thewh1teagle/onnxruntime-ggml) (Vulkan on Windows/Linux, Metal on macOS) with automatic CPU fallback.
-- **Built-in tooling**: WebUI for synthesis, voice/reference management, runtime settings, and GPT-SoVITS model conversion, plus OpenAPI/Scalar API documentation.
+- **Built-in tooling**: WebUI for synthesis, voice/reference management, runtime settings, and GPT-SoVITS v2ProPlus model conversion, plus OpenAPI/Scalar API documentation.
 
 > SolTTS uses the V1 engine by default. V2 support is unfinished and ships with no bundled models. macOS supports V1 only.
 
@@ -111,7 +111,7 @@ Self-contained publish scripts are provided for each platform:
 
 ### Additional Components
 
-- **Model resources**: ONNX model weights are not tracked in git. Copy `resources/` from a release package or convert your own GPT-SoVITS V1 checkpoints via the WebUI converter.
+- **Model resources**: ONNX model weights are not tracked in git. Copy `resources/` from a release package or convert your own GPT-SoVITS v2ProPlus checkpoints (`.ckpt` / `.pth`) via the WebUI converter.
 - **Model converter environment (Linux / macOS)**: Python is only needed if you use the built-in model converter. Run `./init-env.sh` (Linux) or `./init-env-mac.sh` (macOS) once to create `tools/converter/.venv`.
 - **GPU vocoder plugin**: Windows builds bundle `SolTTS.Core/third_party/onnxruntime_ggml.dll`. For Linux/macOS or custom paths, see [SolTTS.Core/third_party/README.md](SolTTS.Core/third_party/README.md).
 - **Optional Rust audio library**: Build `native/sol_audio` with Cargo if you want `UseNativeAudio: true`. See [native/sol_audio/README.md](native/sol_audio/README.md).

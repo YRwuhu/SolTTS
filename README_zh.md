@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-SolTTS 是一个基于 ONNX Runtime 和 .NET 10 的本地语音合成（TTS）引擎，直接运行 GPT-SoVITS V1 模型，推理阶段不依赖 Python 环境。项目提供 WebUI、HTTP API、命令行工具和可嵌入的 C# SDK。
+SolTTS 是一个基于 ONNX Runtime 和 .NET 10 的本地语音合成（TTS）引擎，运行转换后的 GPT-SoVITS v2ProPlus ONNX 模型，推理阶段不依赖 Python 环境。项目提供 WebUI、HTTP API、命令行工具和可嵌入的 C# SDK。
 
 ## 功能特性
 
@@ -11,7 +11,7 @@ SolTTS 是一个基于 ONNX Runtime 和 .NET 10 的本地语音合成（TTS）�
 - **多语种混读**：支持中英、中日混合文本的 G2P 处理与连读。
 - **情感控制**：基于说话人嵌入空间方向向量（`τ`）的 19 类情感引导，无需准备对应情绪的参考音频，支持加权混合（如 `happy:0.6,shy:0.4`）与可选语速联动。详见 [docs/EMOTION_CONTROL.md](docs/EMOTION_CONTROL.md)。
 - **混合 GPU 加速**：通过 [onnxruntime-ggml](https://github.com/thewh1teagle/onnxruntime-ggml) 将 VITS 声码器卸载至 GPU（Windows/Linux 走 Vulkan，macOS 走 Metal），不可用时自动回退 CPU。
-- **开箱即用的工具链**：内置 WebUI（合成实验室、音色与参考音频管理、参数配置、GPT-SoVITS 模型转换）以及 Scalar OpenAPI 接口文档。
+- **开箱即用的工具链**：内置 WebUI（合成实验室、音色与参考音频管理、参数配置、GPT-SoVITS v2ProPlus 模型转换）以及 Scalar OpenAPI 接口文档。
 
 > 默认使用 V1 引擎。V2 引擎尚未完工且不随包附带模型；macOS 仅支持 V1 引擎。
 
@@ -111,7 +111,7 @@ dotnet build SolTTS.sln -c Release
 
 ### 附加组件说明
 
-- **模型资源**：ONNX 权重文件不纳入 Git 跟踪。可从 Release 压缩包复制 `resources/`，或通过 WebUI 的模型转换功能从 GPT-SoVITS V1 权重自行转换。
+- **模型资源**：ONNX 权重文件不纳入 Git 跟踪。可从 Release 压缩包复制 `resources/`，或通过 WebUI 的模型转换功能从 GPT-SoVITS v2ProPlus 权重（`.ckpt` / `.pth`）自行转换。
 - **模型转换环境（Linux / macOS）**：仅在使用模型转换器时需要 Python。运行一次 `./init-env.sh`（Linux）或 `./init-env-mac.sh`（macOS）即可创建 `tools/converter/.venv`。
 - **GPU 声码器插件**：Windows 构建默认携带 `SolTTS.Core/third_party/onnxruntime_ggml.dll`；Linux/macOS 下载方式和环境变量配置见 [SolTTS.Core/third_party/README.md](SolTTS.Core/third_party/README.md)。
 - **可选 Rust 音频库**：如需开启 `UseNativeAudio: true`，需先用 Cargo 编译 `native/sol_audio`，见 [native/sol_audio/README.md](native/sol_audio/README.md)。
