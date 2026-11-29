@@ -1,104 +1,54 @@
-# Emotion Control (Guiding Emotion Without Reference Audio)
+# Emotion Control
 
-SolTTS can guide the emotional expression of synthesized speech **without providing emotional reference audio**.
-The method extracts an "emotion direction vector" τ from public emotional speech datasets and injects it into the speaker embedding space at inference time.
+SolTTS supports guiding speech emotion without providing separate emotional reference recordings. At inference time, a pre-extracted unit direction vector (`τ̂`) is added to the reference speaker embedding before computing the VITS style condition.
 
-> Status: experimental; disabled by default (`UseEmotionControl: false`). Applies only to the V1 engine (the default).
+> Scope: V1 engine only. V2 uses a separate speaker encoder path (`sv.onnx`) and rejects explicit emotion requests with `NotSupportedException`. Enabled by default in the shipped configuration (`UseEmotionControl: true`).
 
-## How It Works
+## Architecture
 
-Pipeline (identical to the actual inference path):
-
-```
-wav(16k) ──speaker_encoder.onnx──▶ sv_emb [20480]
-                                      │
-                    ┌─────────────────┴──────────────────┐
-                    │  x_new = x_base + α·||x_base||·τ̂   │  ← emotion injection
-                    └─────────────────┬──────────────────┘
-wav(32k) ────────────────────────────▶ prompt_encoder.onnx ──▶ ge [1024], ge_advanced [512]
-                                                                     │
-                                                        vits.onnx (style/timbre branch)
+```text
+ref_wav (16 kHz) ──▶ speaker_encoder.onnx ──▶ sv_emb [20480]
+                                                   │
+                                   x_new = x_base + α · ||x_base|| · τ̂
+                                                   │
+ref_wav (32 kHz) ──────────────────────────▶ prompt_encoder.onnx ──▶ ge [1024], ge_advanced [512]
+                                                                           │
+                                                                       vits.onnx
 ```
 
-- `speaker_encoder.onnx` outputs a **20480-dimensional** speaker embedding (`sv_emb`), the actual speaker
-  representation passed to `prompt_encoder` in GPT-SoVITS v4 (not 256-dimensional, and not the 768-dimensional
-  frame-level features of CNHuBERT).
-- `t2s_encoder.onnx` (the GPT branch) **takes no speaker input** (it receives only `ssl_content [1,768,T]` and similar),
-  so emotion injection affects only the `sv_emb → prompt_encoder` path and never enters GPT.
-- Injection math: `x_new = x_base + α · ||x_base|| · τ̂`, where `τ̂` is the unit-normalized emotion direction vector.
+- `speaker_encoder.onnx` outputs a 20,480-dimensional speaker embedding (`sv_emb`), which feeds `prompt_encoder.onnx` alongside the 32 kHz reference spectrogram to produce `ge` and `ge_advanced` for `vits.onnx`.
+- `t2s_encoder.onnx` (the GPT branch) takes no speaker embedding input; injection acts strictly on the `sv_emb → prompt_encoder → vits` timbre/style branch.
+- `x_new = x_base + α · ||x_base|| · τ̂`, where `τ̂` is L2-normalized (`||τ̂|| = 1`) and `α` controls guidance strength relative to the base embedding norm.
+- When `emotionId` is omitted, set to `calm` (or aliases `neutral`/`none`/`off`), or `α <= 0`, injection is bypassed and `sv_emb` is passed unchanged.
+- Evaluated `(emotion, α) → (ge, ge_advanced)` pairs are cached per engine instance so repeated switches skip `prompt_encoder`.
 
-### Why the Injection Point Is sv_emb
+## Emotion Taxonomy
 
-`prompt_encoder` is the only module that consumes both "speaker identity" and "reference-audio prosody"; its outputs
-`ge` / `ge_advanced` are the timbre-style conditions for `vits.onnx`. Rewriting `sv_emb` therefore rewrites the style
-condition, decoupled from audio content (`ref_audio`), which enables guiding emotion with "neutral reference audio +
-emotion direction".
+The canonical 19-label catalog is defined in [`SolTTS.Core/Core/EmotionCatalog.cs`](../SolTTS.Core/Core/EmotionCatalog.cs). Shipped vectors in `resources/emotion_vectors/` are extracted from the annotated ATRI corpus (2,222 utterances; see [ATRI_EMOTION_REPORT.md](ATRI_EMOTION_REPORT.md)) and decorrelated with PC1 attenuation (`β = 0.70`).
 
-## Extracting τ (Paired-Difference Formula)
+| ID | Chinese | Readiness | Samples | Speed Preset | Common Aliases |
+|---|---|---|---|---|---|
+| `calm` | 平静 | `baseline` | 277 | `1.00×` | `neutral`, `none`, `off`, `calmness` |
+| `happy` | 高兴 | `ready` | 242 | `1.03×` | `joy` |
+| `shy` | 害羞 | `ready` | 194 | `0.97×` | `shyness` |
+| `playful` | 调皮 | `ready` | 137 | `1.03×` | `playfulness` |
+| `lovestruck` | 心动 | `ready` | 129 | `1.00×` | `love` |
+| `excited` | 兴奋 | `ready` | 96 | `1.06×` | `excitement` |
+| `confused` | 疑惑 | `ready` | 74 | `1.00×` | `confusion` |
+| `crying` | 哭泣 | `ready` | 70 | `0.95×` | `sad`, `sadness` |
+| `surprised` | 惊讶 | `ready` | 58 | `1.00×` | `surprise` |
+| `worried` | 担心 | `ready` | 57 | `0.95×` | `worry` |
+| `confident` | 自信 | `ready` | 42 | `1.00×` | — |
+| `angry` | 生气 | `ready` | 37 | `1.03×` | — |
+| `flustered` | 慌张 | `ready` | 37 | `1.06×` | — |
+| `nervous` | 紧张 | `ready` | 28 | `0.97×` | `nervousness` |
+| `helpless` | 无奈 | `experimental` | 80 | `0.95×` | `helplessness` (low coherence 0.30) |
+| `serious` | 认真 | `experimental` | 38 | `1.00×` | (low coherence 0.23) |
+| `disgust` | 厌恶 | `experimental` | 14 | `1.00×` | `disgusted` (low sample count) |
+| `fearful` | 害怕 | `experimental` | 7 | `0.95×` | `fear` (low sample count) |
+| `embarrassed` | 难为情 | `experimental` | 5 | `0.97×` | `embarrassment` (low sample count) |
 
-For multi-speaker datasets you must use **paired differences within the same speaker**, otherwise τ absorbs speaker identity differences:
-
-```
-τ_e = mean_{s,i} ( x_e^{s,i} − x_n^{s} )
-```
-
-That is, compute the difference between the emotional mean and the neutral mean for each speaker s, then average across speakers.
-
-Data source: **CSEMOTIONS** (`AIDC-AI/CSEMOTIONS`, now aliased `ATH-MaaS/CSEMOTIONS`)
-- 10 professional voice actors (5 male, 5 female), 7 emotions, 48 kHz studio quality
-- Extraction results in this repository: **1380 samples / 10 speakers** (20 per speaker per emotion, full coverage)
-
-Extraction command (GPU required; DirectML is used automatically when available, keeping the CPU free):
-
-```bash
-# 1) Download the dataset shards (8 parquet files, ~3 GB)
-#    https://huggingface.co/datasets/ATH-MaaS/CSEMOTIONS/tree/main/data
-
-# 2) Extract τ
-python tools/emotion/extract_tau.py \
-    --parquet-dir <shard-dir> \
-    --resources <SolTTS/resources> \
-    --out <SolTTS/resources/emotion_vectors> \
-    --per-speaker-emotion 20 --device dml --threads 2
-```
-
-Outputs:
-
-| File | Description |
-|---|---|
-| `tau_<emotion>.f32` | Unit-normalized τ (little-endian float32, 20480 dimensions), read directly by C# |
-| `manifest.json` | Dimensions, consistency, and sample statistics |
-| `diagnostics.json` | Per-speaker details for each emotion |
-| `tau_vectors.npz` | Raw (un-normalized) τ for analysis |
-
-### Quality Metrics (Results from This Repository)
-
-| Emotion | \|τ\| | Cross-speaker consistency | Notes |
-|---|---|---|---|
-| happy | 23.4 | 0.47 | High-arousal cluster |
-| angry | 32.7 | 0.52 | High-arousal cluster |
-| sad | 24.1 | 0.52 | Low-arousal cluster |
-| surprise | 29.0 | 0.52 | High-arousal cluster |
-| playfulness | 22.1 | 0.48 | High-arousal cluster |
-| fearful | 21.7 | 0.50 | Low-arousal cluster |
-
-Consistency = `||mean(Δ)|| / mean(||Δ||)`; around 0.5 is normal (emotional expression varies considerably across speakers).
-
-**Cosine similarity between τ vectors** shows a two-cluster structure:
-
-```
-              happy  angry   sad   surprise playful fearful
-happy        +1.000 +0.736 +0.159  +0.881  +0.820  +0.351
-angry        +0.736 +1.000 +0.169  +0.821  +0.762  +0.344
-sad          +0.159 +0.169 +1.000  +0.070  +0.133  +0.874
-surprise     +0.881 +0.821 +0.070  +1.000  +0.831  +0.264
-playfulness  +0.820 +0.762 +0.133  +0.831  +1.000  +0.246
-fearful      +0.351 +0.344 +0.874  +0.264  +0.246  +1.000
-```
-
-High-arousal emotions (happy/angry/surprise/playfulness) correlate at 0.71–0.86; low-arousal emotions (sad/fearful) at 0.82;
-cross-cluster values are only 0.02–0.37. This is common in emotion embedding spaces — they share an "arousal/activation" component.
-If you need "purer" directions (for example, valence only), orthogonalize τ within each cluster before use.
+All endpoints and CLI options accept canonical IDs, Chinese names, English display names, and legacy aliases. Unknown labels, unavailable directions, or out-of-range `α` (`< 0` or `> 1.5`) return HTTP 400 / throw `ArgumentException` rather than silently falling back to neutral speech.
 
 ## Usage
 
@@ -107,175 +57,172 @@ If you need "purer" directions (for example, valence only), orthogonalize τ wit
 ```yaml
 UseEmotionControl: true
 EmotionVectorPath: emotion_vectors   # Relative to ResourcesDir
-EmotionAlpha: 0.3                    # Default α
-UseEmotionProsodyPresets: false      # Optional: emotion-driven speaking-rate nudge
+EmotionAlpha: 0.3                    # Default α (accepted range: 0.0–1.5)
+UseEmotionProsodyPresets: false      # Optional speaking-rate nudge per emotion
 ```
 
-### Emotion Blending (v1.4.0+)
+### Weighted Blending
 
-Besides a single label, `emotionId` also accepts a weighted blend. Components are combined
-linearly and the result is re-normalized to a unit vector, so `τ̂` stays a valid direction:
+`emotionId` accepts either a single label or a weighted linear blend. Component vectors are summed by weight and re-normalized to unit length before scaling by `α`:
 
-```
-/happy:0.6,shy:0.4     happy+shy        高兴:0.7,害羞:0.3
-```
-
-`+` and `,` are both accepted as separators; `:weight` is optional (default `1`). Weights must be
-finite and `> 0`; the baseline may appear but contributes nothing. The API returns the canonical
-expression (e.g. `happy:0.6+shy:0.4`) so clients can log what was actually applied.
-
-```bash
-curl -X POST http://localhost:5000/api/tts/predict \
-  -H "Content-Type: application/json" \
-  -d '{"text":"才、才不是特意等你的呢！","emotionId":"angry:0.4,shy:0.6","emotionAlpha":0.35}' \
-  -o tsundere.wav
+```text
+happy:0.6,shy:0.4        happy+shy        高兴:0.7,害羞:0.3
 ```
 
-### Emotion Prosody Presets
+- Both `+` and `,` are accepted as separators; `:weight` defaults to `1` when omitted.
+- Weights must be finite and `> 0`. The baseline (`calm`/`neutral`) may appear in a blend and contributes zero vector.
+- Duplicate terms are merged by summing their weights.
 
-V1's `t2s_encoder` takes no speaker embedding, so τ cannot change timing/pausing — only the
-timbre-style condition (`ge`/`ge_advanced`) that reaches `vits`. `UseEmotionProsodyPresets: true`
-compensates with a small speaking-rate offset tied to the active emotion (+6% excited/flustered,
-+3% happy/playful/angry, −5% crying/helpless/worried/fearful, −3% shy/embarrassed/nervous),
-interpolated by blend weight and scaled by `α/0.3` (capped at 1.2×). It is a heuristic, not a
-learned prosody model; blind listening should decide whether to keep it on.
+### Speaking-Rate Presets (`UseEmotionProsodyPresets`)
 
-## Decorrelating the Direction Vectors (v1.4.0)
-
-Single-speaker τ vectors share one dominant axis: across the 13 `ready` labels, the first singular
-vector explains **75.6%** of the direction energy, and pairwise cosine averages **+0.673**
-(`flustered~excited` 0.973, `happy~playful` 0.957, `shy~lovestruck` 0.940, `happy~crying` 0.736).
-That axis is mostly shared arousal/loudness, so different labels sound alike.
-
-`tools/emotion/decorrelate_tau.py` attenuates it:
-
-```bash
-python tools/emotion/decorrelate_tau.py \
-    --in resources/emotion_vectors_atri19_candidate \
-    --out _tau_decorr70 --beta 0.70 --fit-ready-only
-python tools/emotion/install_emotion_vectors.py --candidate _tau_decorr70 --apply
-```
-
-At `β=0.70` pairwise cosine drops to **+0.175**, `happy~crying` to **−0.084**. End-to-end at α=0.3,
-the acoustic delta of synthesized audio separates as well (`happy-crying` +0.758 → +0.379,
-`crying-excited` +0.774 → +0.366) while speaker similarity stays at 0.87–0.93. The shipped vectors
-(`resources/emotion_vectors`, `soltts-package/...`) use β=0.70; the original set is untouched in
-`resources/emotion_vectors_atri19_candidate` for rollback — re-running
-`install_emotion_vectors.py --apply` restores it.
-
-### WebUI
-
-Synthesis Lab → choose an emotion from the "Emotion Guidance" dropdown and adjust the "Emotion Strength α" slider (0–1.0).
-Selecting "Neutral (no injection)" restores the original behavior.
+Because V1's T2S decoder does not consume `sv_emb`, `τ` affects timbre/vocal style rather than token pacing. Setting `UseEmotionProsodyPresets: true` applies a small speaking-rate multiplier (listed in the table above: `+6%` for `excited`/`flustered`, `+3%` for `happy`/`playful`/`angry`, `−5%` for `crying`/`helpless`/`worried`/`fearful`, `−3%` for `shy`/`embarrassed`/`nervous`). Blends interpolate the offset by weight, scaled by `min(α / 0.3, 1.2)`. This is a heuristic and is disabled by default.
 
 ### HTTP API
 
 ```bash
+# Single emotion
 curl -X POST http://localhost:5000/api/tts/predict \
   -H "Content-Type: application/json" \
   -d '{"text":"今天天气真好","emotionId":"happy","emotionAlpha":0.3}' \
   -o happy.wav
+
+# Weighted blend
+curl -X POST http://localhost:5000/api/tts/predict \
+  -H "Content-Type: application/json" \
+  -d '{"text":"才、才不是特意等你的呢！","emotionId":"angry:0.4,shy:0.6","emotionAlpha":0.35}' \
+  -o blend.wav
+
+# Streaming with emotion
+ffplay -f f32le -ar 32000 -ac 1 \
+  "http://localhost:5000/api/tts/predict-stream?text=今天天气真好&emotionId=happy&emotionAlpha=0.3"
+
+# Query loaded catalog and readiness metadata
+curl http://localhost:5000/api/tts/emotions
 ```
 
-### CLI
+### CLI & WebUI
 
 ```bash
 # One-shot
-sol-cli -e happy -a 0.3 "今天天气真好"
+sol-cli -e happy -a 0.3 -O happy.wav -- "今天天气真好。"
+sol-cli -e "happy:0.6,shy:0.4" -a 0.35 -O blend.wav -- "能和你一起走真开心。"
 
-# Blended (v1.4.0+)
-sol-cli -e "happy:0.6,shy:0.4" -a 0.35 "能和你一起走真开心。"
-
-# Interactive
+# Interactive mode
 /emotion happy 0.3
 /emotion 高兴:0.7,害羞:0.3 0.35
-/emotion neutral      # Disable
+/emotion calm
 ```
 
-## α Selection Guide (Measured)
+In the WebUI Synthesis Lab, the emotion dropdown is populated dynamically from `GET /api/tts/emotions` alongside an `α` slider. Selecting `平静` (`calm`) disables injection.
 
-Objective metrics for single synthesis runs (chenxing voice, same text, 32 kHz output; F0 is the median from autocorrelation):
+## Choosing α
 
-| Configuration | Voice similarity (vs. neutral) | F0 (Hz) | Duration |
-|---|---|---|---|
-| neutral | 1.000 | 227 | 3.48s |
-| happy α=0.1 | 0.948 | 230 | 3.44s |
-| happy α=0.3 | 0.915 | 251 | 3.76s |
-| happy α=0.5 | 0.842 | 269 | 3.52s |
-| angry α=0.1 | 0.925 | 229 | 4.16s |
-| angry α=0.3 | 0.893 | 266 | 3.52s |
-| angry α=0.5 | 0.786 | 271 | 4.68s |
+Increasing `α` strengthens emotional inflection while gradually shifting timbre away from the neutral reference. Across single-utterance sweeps (32 kHz output, autocorrelation median F0):
 
-Conclusions and recommendations:
+| Setting | Speaker Similarity (vs. baseline) | Median F0 (Hz) |
+|---|---|---|
+| baseline (`α = 0`) | 1.000 | 227 |
+| `happy`, `α = 0.1` | 0.948 | 230 |
+| `happy`, `α = 0.3` | 0.915 | 251 |
+| `happy`, `α = 0.5` | 0.842 | 269 |
+| `angry`, `α = 0.1` | 0.925 | 229 |
+| `angry`, `α = 0.3` | 0.893 | 266 |
+| `angry`, `α = 0.5` | 0.786 | 271 |
 
-- **F0 rises monotonically with α** (227 → 271 Hz), confirming that prosody is indeed guided by the emotion direction.
-- **Voice similarity decreases smoothly with α**: α=0.1 ≈ 0.93–0.95; α=0.3 ≈ 0.89–0.92; α=0.5 ≈ 0.79–0.84.
-- The recommended range is **0.2–0.4**: clearly perceptible emotion while retaining sufficient timbre.
-  Use 0.5 for stronger expression, accepting timbre shift.
-- Note: the T2S decoder contains `RandomNormalLike` random sampling, so **the audio layer is not bit-reproducible**;
-  two runs with identical settings have similarity around 0.95–0.96 (the sampling-noise baseline).
-  Therefore, judge voice similarity by its "drop relative to that baseline", not by its absolute value.
+- **Recommended range**: `0.2`–`0.4` balances noticeable emotional shift with speaker similarity (~0.89–0.92). Values around `0.5` yield stronger expression with more timbre drift.
+- Because the T2S decoder uses `RandomNormalLike` sampling, two unseeded runs with identical settings typically have speaker similarity around `0.95`–`0.96`; evaluate similarity drops relative to that baseline.
 
-## Verification
+## Direction Vector Decorrelation
+
+Raw direction vectors extracted from single-speaker speech share a strong dominant arousal/loudness axis: across the 13 `ready` ATRI labels, the first principal component (PC1) accounts for **75.6%** of directional energy, giving an average pairwise cosine similarity of **+0.673** (e.g. `flustered`–`excited` 0.973, `happy`–`playful` 0.957, `happy`–`crying` 0.736).
+
+`tools/emotion/decorrelate_tau.py` attenuates that shared PC1 component by factor `β` and re-normalizes each vector:
 
 ```bash
-# Unit tests (τ loading/normalization/α=0 bit identity/dimension mismatch)
-dotnet test SolTTS.Tests --filter EmotionDirection
+python tools/emotion/decorrelate_tau.py \
+  --in <raw_tau_dir> \
+  --out <decorr_tau_dir> --beta 0.70 --fit-ready-only
 
-# End-to-end: generate audio for an α grid
+python tools/emotion/install_emotion_vectors.py \
+  --candidate <decorr_tau_dir> --apply
+```
+
+At `β = 0.70`:
+- Mean pairwise cosine across `ready` labels drops from **+0.673** to **+0.175** (`happy`–`crying` drops from +0.736 to −0.084).
+- End-to-end acoustic delta correlation at `α = 0.3` separates accordingly (`happy`–`crying` +0.758 → +0.379; `crying`–`excited` +0.774 → +0.366) while speaker similarity remains in the `0.87`–`0.93` range.
+
+The shipped vectors in `resources/emotion_vectors/` use `β = 0.70`.
+
+## Extracting Custom Direction Vectors
+
+Two extraction workflows are included in `tools/emotion/`:
+
+### Single-Speaker Corpus (Baseline Difference)
+
+For an annotated single-speaker corpus with a `calm` baseline (`τ_e = mean(x_e) − mean(x_calm)`):
+
+```bash
+python tools/emotion/extract_tau_atri.py --help
+```
+
+This script runs chapter-grouped holdout validation and 40-round bootstrap stability checks, writes `manifest.json` (format version 2), `diagnostics.json`, and 20,480-d little-endian `float32` `tau_<id>.f32` files, and automatically marks low-sample or low-coherence labels as `experimental`.
+
+### Multi-Speaker Corpus (Paired Difference)
+
+When extracting from a multi-speaker dataset such as [CSEMOTIONS](https://huggingface.co/datasets/ATH-MaaS/CSEMOTIONS), compute within-speaker differences before averaging across speakers so `τ` does not absorb speaker identity:
+
+```text
+τ_e = mean_{s,i}( x_e^{s,i} − x_neutral^s )
+```
+
+```bash
+python tools/emotion/extract_tau.py \
+  --parquet-dir <shard-dir> \
+  --resources <SolTTS/resources> \
+  --out <output-dir> \
+  --per-speaker-emotion 20 --device dml --threads 2
+```
+
+## Verification & Testing
+
+```bash
+# Unit tests: catalog, aliases, blend parsing, strict validation, α=0 identity, V2 rejection
+dotnet test SolTTS.Tests --filter "EmotionDirection|EmotionEngineSupport"
+
+# End-to-end α sweep
 dotnet run --project tools/emotion_eval -c Release -- \
   --config config.yaml --out _emotion_eval \
-  --emotions neutral,happy,angry,sad,surprise,fearful,playfulness \
+  --emotions calm,happy,angry,crying,surprised,shy,excited \
   --alphas 0.1,0.2,0.3,0.5 --repeats 2
 
-# Objective metric analysis
+# Objective acoustic metrics (speaker similarity, F0, energy)
 python tools/emotion/analyze_eval.py --eval-dir _emotion_eval --resources resources
 ```
 
-Verified properties and conclusions:
-
-1. **α=0 / neutral does not touch injection**: `EmotionDirectionController.Apply` returns a bit-identical copy when α=0
-   (the unit test asserts exact equality), and `TtsEngineV1` performs no embedding rewrite when α≤0.
-   At the `sv_emb → ge` level, α=0 gives `max|Δge| = 0.000e+00` (bit-identical; see `tools/emotion/verify_injection.py`).
-2. **Random τ works**: a random-direction τ also changes `ge` substantially (comparable in magnitude to real emotions),
-   proving the injection path is actually active rather than an inert perturbation.
-3. **τ dimension validation**: if τ and sv_emb dimensions differ, the vector is logged and ignored, without affecting normal synthesis.
-4. **Missing-file fallback**: if the τ directory/files are missing, `Loaded=false` and emotion control is silently disabled; synthesis continues as usual.
+Verified runtime invariants:
+- `EmotionDirectionController` validates exact 20,480-d vector length, finite values, non-zero unit norm, manifest integrity, and rejects path-traversal filenames.
+- `α = 0` or `calm` leaves `sv_emb` and `prompt_encoder` outputs bit-identical (`max|Δge| = 0.000e+00`, verified by `tools/emotion/verify_injection.py`).
+- If the configured vector directory is missing, the controller marks itself unloaded and normal synthesis continues unaffected.
 
 ## Known Limitations
 
-- Emotion τ applies only to the **V1 engine** (V2's speaker path is `sv.onnx` ERes2NetV2 + `sv_emb.npy`, a different mechanism).
-- τ is extracted from Chinese emotional speech (CSEMOTIONS) / a single ATRI speaker; **cross-voice transfer is not verified**.
-  For very different voices, consider re-extracting or adjusting α.
-- Directions for high-arousal emotions are strongly correlated (0.71–0.86 before decorrelation), so fine distinctions
-  (e.g., happy vs. surprise) may not be sharp; β=0.70 attenuation helps but does not make them orthogonal.
-- The dataset is 48 kHz, but the speaker encoder operates on 16 kHz input (consistent with the inference pipeline);
-  the extraction script performs resampling and amplitude normalization internally. Note that the runtime reference-audio
-  path (`AudioHelper.ReadWav`) does not apply the extraction script's DC-removal + 0.9 peak normalization, so loudness
-  differences in reference audio can shift `sv_emb` slightly (measured cosine 0.986 between raw and normalized input).
-- Low-sample labels (`fearful` 7, `embarrassed` 5, `disgust` 14) remain experimental.
+- **Cross-voice transfer**: The shipped vectors are extracted from a single Japanese voice (ATRI). Transfer to unrelated voices is not systematically verified and may require adjusting `α` or re-extracting vectors.
+- **Residual inter-label overlap**: Even after `β = 0.70` PC1 attenuation, closely related high-arousal emotions (e.g. `happy`, `playful`, `excited`) remain partially correlated in speaker-embedding space.
+- **No direct T2S prosody control**: Because `t2s_encoder` ignores `sv_emb`, phrasing and pauses are not directly steered by `τ` (only partially approximated via `UseEmotionProsodyPresets`).
+- **Reference loudness sensitivity**: Extraction applies DC removal and 0.9 peak normalization, whereas runtime `AudioHelper.ReadWav` loads raw WAV levels. Large loudness differences in reference audio slightly perturb `sv_emb` (measured cosine `0.986` between raw and normalized input).
+- **Low-sample labels**: `fearful` (7), `embarrassed` (5), and `disgust` (14) remain `experimental`.
 
-## File Inventory
+## Related Files
 
-```
-SolTTS.Core/Core/EmotionDirectionController.cs   # τ loading + injection + blend composition
-SolTTS.Core/Core/EmotionCatalog.cs               # 19 labels, aliases, blend parser, speed presets
-SolTTS.Core/Core/TtsEngineV1.cs                  # Injection hook (PrepareReference), ge cache, speed preset
-SolTTS.Core/Core/ITtsEngine.cs                   # TtsOptions.EmotionId / EmotionAlpha
-SolTTS.Core/Config/TTSConfig.cs                  # UseEmotionControl / EmotionVectorPath / EmotionAlpha / UseEmotionProsodyPresets
-SolTTS.Web/Controllers/TtsController.cs          # API passthrough
-SolTTS.Web/Models/TtsRequest.cs                  # Request model
-SolTTS.Web/Services/TtsRequestValidator.cs       # Single-label and blend validation before audio headers
-SolTTS.Web/wwwroot/index.html + js/playground.js # WebUI emotion selection + α slider
-SolTTS.CLI/Program.cs                            # -e/--emotion (incl. blends), -a/--emotion-alpha, /emotion
-tools/emotion/extract_tau.py                     # Dataset → τ extraction (GPU)
-tools/emotion/extract_tau_atri.py                # ATRI single-speaker → 19-label τ
-tools/emotion/decorrelate_tau.py                 # PC1 arousal-axis attenuation (β)
-tools/emotion/install_emotion_vectors.py         # Validate + install τ into every runtime dir
-tools/emotion/verify_injection.py                # ge-level verification (α=0 bit identity, sensitivity)
-tools/emotion/analyze_eval.py                    # Objective audio metrics (similarity/F0/energy)
-tools/emotion_eval/                              # C# end-to-end evaluation tool
-SolTTS.Tests/EmotionDirectionTests.cs            # Unit tests (loading, α=0 identity, blending)
-resources/emotion_vectors/                       # τ data in use (β=0.70)
-resources/emotion_vectors_atri19_candidate/      # Original τ set (rollback reference)
-```
+| Path | Role |
+|---|---|
+| `SolTTS.Core/Core/EmotionCatalog.cs` | 19-label definitions, aliases, blend parser, speed presets |
+| `SolTTS.Core/Core/EmotionDirectionController.cs` | `τ` loader, strict validation, vector injection and blending |
+| `SolTTS.Core/Core/TtsEngineV1.cs` | `PrepareReference` injection hook, `ge` cache, speed preset integration |
+| `SolTTS.Web/Services/TtsRequestValidator.cs` | Request validation prior to streaming response headers |
+| `SolTTS.Web/Controllers/TtsController.cs` | `GET /api/tts/emotions` and emotion parameter passthrough |
+| `SolTTS.CLI/Program.cs` | `-e`/`--emotion`, `-a`/`--emotion-alpha`, `/emotion` interactive command |
+| `tools/emotion/` | Extraction (`extract_tau_atri.py`, `extract_tau.py`), decorrelation (`decorrelate_tau.py`), installation, and verification scripts |
+| `tools/emotion_annotation/` | Resumable batch annotation pipeline for 19-label corpora |
+| `SolTTS.Tests/EmotionDirectionTests.cs` | Unit tests for catalog, loading, blending, and α=0 invariants |
+| `SolTTS.Tests/EmotionEngineSupportTests.cs` | Unit tests for V1/V2 validation and rejection behavior |
