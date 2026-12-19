@@ -49,32 +49,15 @@ namespace SolTTS.Core.Config
         public string ModelsV1BaseDir => Path.Combine(ResourcesDir, "models_v1");
 
         /// <summary>
-        /// V2 engine base model directory
-        /// </summary>
-        [JsonIgnore]
-        public string ModelsV2BaseDir => Path.Combine(ResourcesDir, "models_v2");
-
-        /// <summary>
         /// Get the V1 model directory for the specified avatar
         /// </summary>
         public string GetModelsV1Dir(string avatarId) => Path.Combine(ModelsV1BaseDir, avatarId);
-
-        /// <summary>
-        /// Get the V2 model directory for the specified avatar
-        /// </summary>
-        public string GetModelsV2Dir(string avatarId) => Path.Combine(ModelsV2BaseDir, avatarId);
 
         /// <summary>
         /// Get the V1 model directory for the default avatar (legacy compatibility)
         /// </summary>
         [JsonIgnore]
         public string ModelsV1Dir => GetModelsV1Dir(DefaultAvatarId);
-
-        /// <summary>
-        /// Get the V2 model directory for the default avatar (legacy compatibility)
-        /// </summary>
-        [JsonIgnore]
-        public string ModelsV2Dir => GetModelsV2Dir(DefaultAvatarId);
 
         // ============================================================
         // V1 engine model paths
@@ -220,11 +203,6 @@ namespace SolTTS.Core.Config
         // ============================================================
         // Engine selection
         // ============================================================
-
-        /// <summary>
-        /// Use the V2 inference engine (based on GPT-SoVITS minimal inference)
-        /// </summary>
-        public bool UseEngineV2 { get; set; } = false;
 
         // ============================================================
         // Hardware acceleration (GPU is provided by the ggml plugin EP: Windows/Linux=Vulkan, macOS=Metal)
@@ -690,9 +668,7 @@ namespace SolTTS.Core.Config
             Console.WriteLine($"SharedDir: {SharedDir}");
             Console.WriteLine($"DictionariesDir: {DictionariesDir}");
             Console.WriteLine($"ModelsV1Dir: {ModelsV1Dir}");
-            Console.WriteLine($"ModelsV2Dir: {ModelsV2Dir}");
             Console.WriteLine($"AvatarsDir: {AvatarsDir}");
-            Console.WriteLine($"UseEngineV2: {UseEngineV2}");
         }
     }
 }

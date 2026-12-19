@@ -30,22 +30,18 @@ const Avatars = {
     renderList() {
         const body = document.getElementById('avatar-list-body');
         if (!Array.isArray(App.state.avatars)) {
-            body.innerHTML = `<tr><td colspan="5">${t('Invalid voice list format')}</td></tr>`;
+            body.innerHTML = `<tr><td colspan="4">${t('Invalid voice list format')}</td></tr>`;
             return;
         }
         body.innerHTML = App.state.avatars.map(a => {
             if (!a) return '';
             const id = App.getProp(a, 'id');
             const name = App.getProp(a, 'name');
-            const useV2 = App.getProp(a, 'useEngineV2');
             const refs = App.getProp(a, 'references') || [];
-
-            const engineLabel = useV2 === true ? 'V2' : (useV2 === false ? 'V1' : 'AUTO');
             return `
             <tr>
                 <td data-label="${t('ID')}"><code>${id}</code></td>
                 <td data-label="${t('Name')}"><strong>${name || t('Unnamed')}</strong></td>
-                <td data-label="${t('Engine')}"><span class="badge">${engineLabel}</span></td>
                 <td data-label="${t('Reference Audio')}">${t('{count} refs', { count: refs.length })}</td>
                 <td data-label="${t('Actions')}">
                     <button class="text-btn edit-btn" data-id="${id}">${t('Edit')}</button>
@@ -75,7 +71,7 @@ const Avatars = {
             document.getElementById('editor-title').textContent = t('Edit Voice: {name}', { name: App.getProp(avatar, 'name') || avatarId });
             document.getElementById('edit-avatar-is-new').value = 'false';
         } else {
-            App.state.currentEditingAvatar = { id: '', name: '', description: '', useEngineV2: null, defaultReferenceId: 'default', references: [] };
+            App.state.currentEditingAvatar = { id: '', name: '', description: '', defaultReferenceId: 'default', references: [] };
             document.getElementById('editor-title').textContent = t('New Voice Configuration');
             document.getElementById('edit-avatar-is-new').value = 'true';
         }
@@ -83,16 +79,7 @@ const Avatars = {
         const form = document.getElementById('avatar-form');
         form.elements.Name.value = App.getProp(App.state.currentEditingAvatar, 'name') || '';
         form.elements.Description.value = App.getProp(App.state.currentEditingAvatar, 'description') || '';
-        form.elements.UseEngineV2.value = String(App.getProp(App.state.currentEditingAvatar, 'useEngineV2'));
-
         await this.loadIdOptions(App.getProp(App.state.currentEditingAvatar, 'id'), isNew);
-
-        // Events for ID and Engine change
-        const engineSelect = form.elements.UseEngineV2;
-        const onEngineChange = () => {
-            this.loadIdOptions(document.getElementById('edit-avatar-id').value, isNew);
-        };
-        engineSelect.onchange = onEngineChange;
 
         const idSelect = document.getElementById('edit-avatar-id');
         idSelect.onchange = () => this.renderReferences();
@@ -106,11 +93,8 @@ const Avatars = {
 
     async loadIdOptions(currentId, isNew) {
         const idSelect = document.getElementById('edit-avatar-id');
-        const engineVal = document.getElementById('avatar-form').elements.UseEngineV2.value;
-        let useV2 = engineVal === 'null' ? !!App.getProp(App.state.config, 'useEngineV2') : engineVal === 'true';
-
         try {
-            const resp = await fetch(`/api/tts/fs/avatars?useV2=${useV2}`, { cache: 'no-cache' });
+            const resp = await fetch('/api/tts/fs/avatars', { cache: 'no-cache' });
             const entries = await resp.json();
             const registeredIds = new Set(App.state.avatars.map(a => App.getProp(a, 'id')));
 
@@ -257,7 +241,6 @@ const Avatars = {
             id: elements['Id'].value,
             name: elements['Name'].value,
             description: elements['Description'].value,
-            useEngineV2: elements['UseEngineV2'].value === 'null' ? null : (elements['UseEngineV2'].value === 'true'),
             defaultReferenceId: elements['DefaultReferenceId'].value || 'default',
             references: App.state.currentEditingAvatar.references
         };

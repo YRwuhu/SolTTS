@@ -1,6 +1,5 @@
 {
   "ResourcesDir": "resources",
-  "UseEngineV2": false,
   "DefaultAvatarId": "default",
   "RefAudioPath": "resources/avatars/default/references/normal.wav",
   "RefText": "良宵方始，不必心急。",
@@ -10,6 +9,7 @@
   "Speed": 1.0,
   "StreamingMode": true,
   "StreamingChunkSize": 22,
+  "VocoderRetriggerFactor": 4.0,
   "StreamingPreBufferChunks": 2,
   "WasapiExclusiveMode": true,
   "LockFreeBufferSize": 2097152,
@@ -18,7 +18,6 @@
       "Id": "default",
       "Name": "默认音色",
       "Description": "默认的 TTS 音色",
-      "UseEngineV2": false,
       "DefaultReferenceId": "normal",
       "References": [
         {

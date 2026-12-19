@@ -27,6 +27,5 @@ const Dashboard = {
         document.getElementById('stat-avatar-count').textContent = App.state.avatars.length;
         document.getElementById('stat-default-id').textContent = App.getProp(App.state.config, 'defaultAvatarId') || '--';
         document.getElementById('stat-resources-dir').textContent = App.getProp(App.state.config, 'resourcesDir') || '--';
-        document.getElementById('stat-v2-enabled').textContent = App.getProp(App.state.config, 'useEngineV2') ? t('Enabled') : t('Disabled (V1)');
     }
 };

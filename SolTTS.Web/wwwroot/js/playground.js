@@ -6,6 +6,9 @@
 const Playground = {
     audioContext: null,
     pcmPlayer: null,
+    emotionCatalog: [],
+    defaultEmotionAlpha: 0.3,
+    emotionAlphaExplicit: false,
 
     init() {
         document.getElementById('pg-play-btn').addEventListener('click', () => {
@@ -23,10 +26,18 @@ const Playground = {
         const emoAlpha = document.getElementById('pg-emotion-alpha');
         if (emoAlpha) {
             emoAlpha.addEventListener('input', (e) => {
+                this.emotionAlphaExplicit = true;
                 document.getElementById('pg-emotion-alpha-val').textContent =
                     parseFloat(e.target.value).toFixed(2);
             });
         }
+
+        document.getElementById('pg-emotion')?.addEventListener('change', (event) => {
+            if (!this.emotionAlphaExplicit) this.resetEmotionAlpha(event.target.value);
+        });
+        document.getElementById('pg-emotion-alpha-reset')?.addEventListener('click', () => {
+            this.resetEmotionAlpha(document.getElementById('pg-emotion')?.value);
+        });
 
         // Max 2 langs
         const container = document.getElementById('pg-langs');
@@ -70,10 +81,6 @@ const Playground = {
             refSelect.innerHTML = `<option value="">${t('Use default')}</option>` + 
                 refs.map(r => `<option value="${r.id}">${r.name || r.id}</option>`).join('');
 
-            // Update V2 params visibility
-            const globalV2 = !!App.getProp(App.state.config, 'useEngineV2');
-            const isV2 = avatar ? (App.getProp(avatar, 'useEngineV2') ?? globalV2) : globalV2;
-            document.getElementById('v2-params').style.display = isV2 ? 'block' : 'none';
         };
 
         select.onchange = updateRefs;
@@ -82,9 +89,6 @@ const Playground = {
 
     getParams() {
         const avatarId = document.getElementById('pg-avatar-select').value;
-        const avatar = App.state.avatars.find(a => App.getProp(a, 'id') === avatarId);
-        const globalV2 = !!App.getProp(App.state.config, 'useEngineV2');
-        const isV2 = avatar ? (App.getProp(avatar, 'useEngineV2') ?? globalV2) : globalV2;
         const selectedLangs = Array.from(document.querySelectorAll('#pg-langs input:checked')).map(i => i.value);
 
         const params = {
@@ -95,19 +99,26 @@ const Playground = {
             languages: selectedLangs.length > 0 ? selectedLangs : null
         };
 
-        // Emotion prompting (V1 only; V2 rejects an explicit emotion instead of ignoring it)
+        // Emotion is explicitly selected for the whole request.
         const emotionId = document.getElementById('pg-emotion')?.value || null;
         if (emotionId) {
             params.emotionId = emotionId;
-            params.emotionAlpha = parseFloat(document.getElementById('pg-emotion-alpha').value);
+            if (this.emotionAlphaExplicit)
+                params.emotionAlpha = parseFloat(document.getElementById('pg-emotion-alpha').value);
         }
 
-        if (isV2) {
-            params.temperature = parseFloat(document.getElementById('pg-temp').value);
-            params.noiseScale = parseFloat(document.getElementById('pg-noise').value);
-            params.topK = parseInt(document.getElementById('pg-topk').value);
-        }
         return params;
+    },
+
+    resetEmotionAlpha(emotionId) {
+        const selected = this.emotionCatalog.find(emotion => emotion.id === emotionId);
+        const multiplier = selected?.defaultAlphaMultiplier ?? 1;
+        const slider = document.getElementById('pg-emotion-alpha');
+        if (slider) {
+            slider.value = Math.min(parseFloat(slider.max), this.defaultEmotionAlpha * multiplier);
+            document.getElementById('pg-emotion-alpha-val').textContent = parseFloat(slider.value).toFixed(2);
+        }
+        this.emotionAlphaExplicit = false;
     },
 
     /** Surface the backend's own error text (validation messages) instead of a generic failure. */
@@ -133,6 +144,8 @@ const Playground = {
             const resp = await fetch('/api/tts/emotions');
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
             const data = await resp.json();
+            this.emotionCatalog = data.emotions || [];
+            this.defaultEmotionAlpha = Number.isFinite(data.defaultAlpha) ? data.defaultAlpha : 0.3;
 
             select.innerHTML = '';
             if (!data.enabled) {
@@ -166,13 +179,10 @@ const Playground = {
             }
             select.value = '';
 
-            if (data.defaultAlpha) {
-                const slider = document.getElementById('pg-emotion-alpha');
-                if (slider) {
-                    slider.value = Math.min(parseFloat(slider.max), data.defaultAlpha);
-                    document.getElementById('pg-emotion-alpha-val').textContent =
-                        parseFloat(slider.value).toFixed(2);
-                }
+            const slider = document.getElementById('pg-emotion-alpha');
+            if (slider) {
+                slider.value = Math.min(parseFloat(slider.max), this.defaultEmotionAlpha);
+                document.getElementById('pg-emotion-alpha-val').textContent = parseFloat(slider.value).toFixed(2);
             }
 
             const unavailable = ordered.filter(e => !e.isBaseline && e.readiness === 'unavailable');
@@ -271,8 +281,27 @@ const Playground = {
             let firstChunk = true;
             let totalChunks = 0;
             let totalSamples = 0;
-            let nextStartTime = this.audioContext.currentTime;
+            let nextStartTime = 0;
             const allChunks = [];
+            const preBufferChunks = Math.max(0, Math.min(10, parseInt(
+                App.getProp(App.state.config, 'streamingPreBufferChunks') ?? 2, 10) || 0));
+            const pendingPlayback = [];
+            let playbackStarted = preBufferChunks === 0;
+            let playbackUnderruns = 0;
+
+            const schedulePendingPlayback = () => {
+                while (pendingPlayback.length > 0) {
+                    const audioBuffer = pendingPlayback.shift();
+                    const source = this.audioContext.createBufferSource();
+                    source.buffer = audioBuffer;
+                    source.connect(this.audioContext.destination);
+                    const earliestStart = this.audioContext.currentTime + 0.025;
+                    if (nextStartTime > 0 && earliestStart > nextStartTime + 0.02) playbackUnderruns++;
+                    const startAt = Math.max(nextStartTime, earliestStart);
+                    source.start(startAt);
+                    nextStartTime = startAt + audioBuffer.duration;
+                }
+            };
 
             // PCM float32 alignment buffer: ReadableStream chunks may be split
             // outside 4-byte boundaries, causing Float32Array construction failures or misaligned data
@@ -319,16 +348,18 @@ const Playground = {
                 const audioBuffer = this.audioContext.createBuffer(1, floatData.length, sampleRate);
                 audioBuffer.getChannelData(0).set(floatData);
 
-                const source = this.audioContext.createBufferSource();
-                source.buffer = audioBuffer;
-                source.connect(this.audioContext.destination);
-                const startAt = Math.max(nextStartTime, this.audioContext.currentTime);
-                source.start(startAt);
-                nextStartTime = startAt + audioBuffer.duration;
+                pendingPlayback.push(audioBuffer);
+                if (!playbackStarted && pendingPlayback.length >= preBufferChunks) playbackStarted = true;
+                if (playbackStarted) schedulePendingPlayback();
 
                 totalChunks++;
-                document.getElementById('playing-status').textContent = t('Streaming ({hz}Hz): {chunks} chunks received...', { hz: sampleRate, chunks: totalChunks });
+                document.getElementById('playing-status').textContent = playbackStarted
+                    ? t('Streaming ({hz}Hz): {chunks} chunks received...', { hz: sampleRate, chunks: totalChunks })
+                    : t('Buffering audio ({current}/{target})...', { current: pendingPlayback.length, target: preBufferChunks });
             }
+
+            playbackStarted = true;
+            schedulePendingPlayback();
 
             // Streaming performance metrics
             const totalElapsed = performance.now() - startTime;
@@ -340,6 +371,7 @@ const Playground = {
             document.getElementById('perf-speed').textContent = speed;
             document.getElementById('perf-speed-unit').textContent = 'x';
             document.getElementById('perf-rtf').textContent = rtf.toFixed(3);
+            document.getElementById('perf-gaps').textContent = playbackUnderruns;
 
             // Assemble a WAV blob for download
             const wavBlob = this.pcmToWav(allChunks, totalSamples, sampleRate);
@@ -367,6 +399,7 @@ const Playground = {
         document.getElementById('perf-fbl-unit').textContent = t('ms');
         document.getElementById('perf-speed-unit').textContent = t('tokens/s');
         document.getElementById('perf-fbl').textContent = Math.round(fbl);
+        document.getElementById('perf-gaps').textContent = '--';
         if (rtf) document.getElementById('perf-rtf').textContent = rtf;
         
         if (tokenCount && totalTime) {

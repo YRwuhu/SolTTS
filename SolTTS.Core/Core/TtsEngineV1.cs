@@ -63,7 +63,7 @@ namespace SolTTS.Core.Core
             {
                 throw new DirectoryNotFoundException(
                     $"V1 TTS model directory not found: '{config.V1TtsDir}'. " +
-                    $"Ensure resources/models_v1/tts exists, or set UseEngineV2 to true to use the V2 engine.");
+                    "Ensure resources/models_v1/tts exists and contains the selected voice model.");
             }
             // Load resources concurrently
             await Task.Run(() =>
@@ -187,7 +187,7 @@ namespace SolTTS.Core.Core
                     throw new InvalidOperationException(
                         $"Emotion '{canonical}' has τ dimension {tau.Length} but the speaker embedding is {baseEmb.Length}-dimensional.");
 
-                effectiveAlpha = ResolveAlpha(emotionAlpha);
+                effectiveAlpha = ResolveAlpha(emotionAlpha, canonical);
                 if (effectiveAlpha > 0f)
                 {
                     cacheEmotion = canonical;
@@ -238,9 +238,12 @@ namespace SolTTS.Core.Core
         }
 
         /// <summary>Validate α (finite, non-negative, within the supported ceiling).</summary>
-        private float ResolveAlpha(float? emotionAlpha)
+        private float ResolveAlpha(float? emotionAlpha, string? emotionId = null)
         {
-            float alpha = emotionAlpha ?? _config?.EmotionAlpha ?? 0.3f;
+            float alpha = emotionAlpha.HasValue
+                ? emotionAlpha.Value
+                : Math.Min(MaxEmotionAlpha, (_config?.EmotionAlpha ?? 0.3f)
+                    * (_emotion?.GetDefaultAlphaMultiplier(emotionId) ?? 1f));
             if (!float.IsFinite(alpha))
                 throw new ArgumentOutOfRangeException(nameof(emotionAlpha), "emotion alpha must be a finite number");
             if (alpha < 0f)
@@ -359,7 +362,7 @@ namespace SolTTS.Core.Core
                         throw new InvalidOperationException(
                             $"Emotion '{resolvedId}' has τ dimension {tau.Length} but the speaker embedding is {svEmbBase.Length}-dimensional.");
 
-                    effectiveAlpha = ResolveAlpha(emotionAlpha);
+                    effectiveAlpha = ResolveAlpha(emotionAlpha, resolvedId);
                     if (effectiveAlpha > 0f)
                     {
                         _svEmb = EmotionDirectionController.Apply(svEmbBase, tau, effectiveAlpha);
@@ -655,7 +658,7 @@ namespace SolTTS.Core.Core
 
                 if (resolvedId != null && tau != null)
                 {
-                    float alpha = ResolveAlpha(emotionAlpha);
+                    float alpha = ResolveAlpha(emotionAlpha, resolvedId);
                     if (alpha > 0f)
                     {
                         // Dimension matching is validated in PrepareReference (on first call _svEmb is not yet loaded)

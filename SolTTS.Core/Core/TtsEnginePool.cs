@@ -44,7 +44,7 @@ namespace SolTTS.Core.Core
             {
                 // Multiple instances sharing sessions cannot run safely concurrently (session state is not reentrant),
                 // so when using ggml hybrid mode (whose vocoder session runs on the GPU EP), force independent loading.
-                bool usesGpuSession = _config.UseVocoderGgml && !_config.UseEngineV2;
+                bool usesGpuSession = _config.UseVocoderGgml;
                 bool shareAllowed = _config.ReuseMemory && !usesGpuSession;
                 if (_config.ReuseMemory && usesGpuSession)
                 {
@@ -74,7 +74,7 @@ namespace SolTTS.Core.Core
 
         private static ITtsEngine CreateEngine(TTSConfig config)
         {
-            return config.UseEngineV2 ? new TtsEngineV2() : new TtsEngineV1();
+            return new TtsEngineV1();
         }
 
         private static void ShareResources(ITtsEngine target, ITtsEngine source)
@@ -82,10 +82,6 @@ namespace SolTTS.Core.Core
             if (target is TtsEngineV1 v1Target && source is TtsEngineV1 v1Source)
             {
                 v1Target.ShareResourcesFrom(v1Source);
-            }
-            else if (target is TtsEngineV2 v2Target && source is TtsEngineV2 v2Source)
-            {
-                v2Target.ShareResourcesFrom(v2Source);
             }
         }
 

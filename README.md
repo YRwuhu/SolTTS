@@ -13,7 +13,7 @@ SolTTS is a self-hosted text-to-speech engine built on ONNX Runtime and .NET 10.
 - **Hybrid GPU acceleration**: runs the VITS vocoder on GPU via [onnxruntime-ggml](https://github.com/thewh1teagle/onnxruntime-ggml) (Vulkan on Windows/Linux, Metal on macOS) with automatic CPU fallback.
 - **Built-in tooling**: WebUI for synthesis, voice/reference management, runtime settings, and GPT-SoVITS v2ProPlus model conversion, plus OpenAPI/Scalar API documentation.
 
-> SolTTS uses the V1 engine by default. V2 support is unfinished and ships with no bundled models. macOS supports V1 only.
+> SolTTS currently provides V1 (ONNX) inference only. Legacy V2 configuration markers are ignored; macOS also uses V1.
 
 ## Quick Start
 
@@ -133,7 +133,7 @@ Detailed benchmarks, decoder profiling, and investigated trade-offs are document
 ## Repository Layout
 
 ```text
-SolTTS.Core/          Core inference engines (V1/V2), G2P/BERT frontend, emotion controller, SDK
+SolTTS.Core/          V1 inference engine, G2P/BERT frontend, emotion controller, SDK
 SolTTS.Web/           ASP.NET Core HTTP server, Scalar OpenAPI UI, and WebUI frontend
 SolTTS.CLI/           Command-line and interactive synthesis client
 SolTTS.Tests/         Unit tests (G2P, tone sandhi, emotion control, native audio)

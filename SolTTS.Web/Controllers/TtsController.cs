@@ -5,6 +5,7 @@ using SolTTS.Core.Utils;
 using SolTTS.Web.Models;
 using SolTTS.Web.Services;
 using System.Diagnostics;
+using System.Buffers;
 
 namespace SolTTS.Web.Controllers
 {
@@ -134,6 +135,7 @@ namespace SolTTS.Web.Controllers
                 Temperature = temperature ?? _sdk.Config.Temperature,
                 TopK = topK ?? _sdk.Config.TopK,
                 StreamingChunkSize = chunkSize ?? _sdk.Config.StreamingChunkSize,
+                VocoderRetriggerFactor = _sdk.Config.VocoderRetriggerFactor,
                 Languages = (languages != null && languages.Count > 0) ? languages : null,
                 EmotionId = emotionId,
                 EmotionAlpha = emotionAlpha
@@ -145,13 +147,12 @@ namespace SolTTS.Web.Controllers
             Response.Headers.Append("X-Audio-Channels", "1");
             Response.Headers.Append("X-Audio-Format", "f32le");
 
+            using var pcmWriter = new PooledPcmWriter();
             try
             {
                 await foreach (var chunk in _sdk.PredictStreamAsync(text, options, avatarId, referenceId, HttpContext.RequestAborted))
                 {
-                    byte[] bytes = new byte[chunk.Length * 4];
-                    Buffer.BlockCopy(chunk, 0, bytes, 0, bytes.Length);
-                    await Response.Body.WriteAsync(bytes, HttpContext.RequestAborted);
+                    await pcmWriter.WriteAsync(Response.Body, chunk, HttpContext.RequestAborted);
                     await Response.Body.FlushAsync(HttpContext.RequestAborted);
                 }
             }
@@ -238,19 +239,19 @@ namespace SolTTS.Web.Controllers
                 Temperature = session.Temperature,
                 TopK = session.TopK,
                 StreamingChunkSize = session.StreamingChunkSize,
+                VocoderRetriggerFactor = _sdk.Config.VocoderRetriggerFactor,
                 G2PPriorityMode = session.G2PPriorityMode,
                 Languages = session.Languages,
                 EmotionId = session.EmotionId,
                 EmotionAlpha = session.EmotionAlpha
             };
 
+            using var pcmWriter = new PooledPcmWriter();
             try
             {
                 await foreach (var chunk in _sdk.PredictStreamAsync(session.Text, options, session.AvatarId, session.ReferenceId, session.CancellationTokenSource.Token))
                 {
-                    byte[] bytes = new byte[chunk.Length * 4];
-                    Buffer.BlockCopy(chunk, 0, bytes, 0, bytes.Length);
-                    await Response.Body.WriteAsync(bytes, session.CancellationTokenSource.Token);
+                    await pcmWriter.WriteAsync(Response.Body, chunk, session.CancellationTokenSource.Token);
                     await Response.Body.FlushAsync(session.CancellationTokenSource.Token);
                 }
 
@@ -264,6 +265,37 @@ namespace SolTTS.Web.Controllers
             finally
             {
                 _sessionManager.RemoveSession(sessionId);
+            }
+        }
+
+        /// <summary>
+        /// Reuses one pooled PCM byte buffer for the lifetime of a stream instead of allocating
+        /// a new byte array for every generated audio chunk.
+        /// </summary>
+        private sealed class PooledPcmWriter : IDisposable
+        {
+            private byte[]? _buffer;
+
+            public async Task WriteAsync(Stream destination, float[] samples, CancellationToken cancellationToken)
+            {
+                int byteCount = checked(samples.Length * sizeof(float));
+                if (_buffer == null || _buffer.Length < byteCount)
+                {
+                    var replacement = ArrayPool<byte>.Shared.Rent(byteCount);
+                    if (_buffer != null)
+                        ArrayPool<byte>.Shared.Return(_buffer);
+                    _buffer = replacement;
+                }
+
+                Buffer.BlockCopy(samples, 0, _buffer, 0, byteCount);
+                await destination.WriteAsync(_buffer.AsMemory(0, byteCount), cancellationToken);
+            }
+
+            public void Dispose()
+            {
+                if (_buffer == null) return;
+                ArrayPool<byte>.Shared.Return(_buffer);
+                _buffer = null;
             }
         }
 
@@ -391,7 +423,7 @@ namespace SolTTS.Web.Controllers
         {
             return Ok(new
             {
-                Engine = _sdk.Config.UseEngineV2 ? "V2 (GPT-SoVITS-based)" : "V1 (Genie-TTS)",
+                Engine = "V1 (Genie-TTS)",
                 SamplingRate = _sdk.SamplingRate,
                 Device = "CPU", // Hardcoded for now; can be retrieved from the SDK later
                 DefaultAvatarId = _sdk.Config.DefaultAvatarId,
@@ -412,7 +444,7 @@ namespace SolTTS.Web.Controllers
             return Ok(new
             {
                 enabled,
-                engine = _sdk.Config.UseEngineV2 ? "V2" : "V1",
+                engine = "V1",
                 baseline = EmotionCatalog.Baseline,
                 maxAlpha = TtsRequestValidator.MaxEmotionAlpha,
                 defaultAlpha = _sdk.Config.EmotionAlpha,
@@ -435,6 +467,7 @@ namespace SolTTS.Web.Controllers
                         reason = info?.Reason,
                         sampleCount = info?.SampleCount,
                         consistency = info?.Consistency,
+                        defaultAlphaMultiplier = info?.DefaultAlphaMultiplier ?? 1f,
                     };
                 })
             });
@@ -601,34 +634,16 @@ namespace SolTTS.Web.Controllers
         // ============================================================
 
         /// <summary>
-        /// List the voice directories available in the filesystem.
-        /// If useV2 is specified, cross-validates the models_v1/models_v2 and avatars directories.
+        /// List voice directories and validate them against the V1 model directory.
         /// </summary>
-        /// <param name="useV2">null = return all avatars directories, true = cross-validate models_v2, false = cross-validate models_v1</param>
         [ApiExplorerSettings(IgnoreApi = true)]
         [HttpGet("fs/avatars")]
-        public IActionResult ListAvatarDirectories([FromQuery] bool? useV2 = null)
+        public IActionResult ListAvatarDirectories()
         {
             var resourcesDir = _sdk.Config.ResourcesDir;
             var avatarsDir = _sdk.Config.AvatarsDir;
 
-            // If no engine type is specified, return all subdirectories under the avatars directory
-            if (useV2 == null)
-            {
-                if (!Directory.Exists(avatarsDir))
-                    return Ok(Array.Empty<object>());
-
-                var all = Directory.GetDirectories(avatarsDir)
-                    .Select(Path.GetFileName)
-                    .Where(n => !string.IsNullOrEmpty(n))
-                    .OrderBy(n => n)
-                    .Select(n => new { id = n, hasModel = false, hasAvatar = true })
-                    .ToArray();
-                return Ok(all);
-            }
-
-            // Cross-validation: model directory + avatars directory
-            var modelsDir = Path.Combine(resourcesDir, useV2 == true ? "models_v2" : "models_v1");
+            var modelsDir = Path.Combine(resourcesDir, "models_v1");
 
             var modelIds = Directory.Exists(modelsDir)
                 ? Directory.GetDirectories(modelsDir).Select(Path.GetFileName).Where(n => !string.IsNullOrEmpty(n)).Select(n => n!).ToHashSet()

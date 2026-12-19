@@ -13,7 +13,7 @@ SolTTS 是一个基于 ONNX Runtime 和 .NET 10 的本地语音合成（TTS）�
 - **混合 GPU 加速**：通过 [onnxruntime-ggml](https://github.com/thewh1teagle/onnxruntime-ggml) 将 VITS 声码器卸载至 GPU（Windows/Linux 走 Vulkan，macOS 走 Metal），不可用时自动回退 CPU。
 - **开箱即用的工具链**：内置 WebUI（合成实验室、音色与参考音频管理、参数配置、GPT-SoVITS v2ProPlus 模型转换）以及 Scalar OpenAPI 接口文档。
 
-> 默认使用 V1 引擎。V2 引擎尚未完工且不随包附带模型；macOS 仅支持 V1 引擎。
+> 当前仅提供 V1（ONNX）推理。旧配置中的 V2 标记会被忽略；macOS 同样使用 V1。
 
 ## 快速开始
 
@@ -133,7 +133,7 @@ dotnet build SolTTS.sln -c Release
 ## 目录结构
 
 ```text
-SolTTS.Core/          核心推理引擎（V1/V2）、G2P/BERT 前端、情感控制与 C# SDK
+SolTTS.Core/          V1 推理引擎、G2P/BERT 前端、情感控制与 C# SDK
 SolTTS.Web/           ASP.NET Core 服务端、Scalar OpenAPI 文档与 WebUI 前端
 SolTTS.CLI/           命令行与交互式合成客户端
 SolTTS.Tests/         单元测试（G2P、变调、情感控制、Native Audio）

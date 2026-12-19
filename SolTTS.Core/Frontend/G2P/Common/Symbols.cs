@@ -765,41 +765,5 @@ namespace SolTTS.Core.Frontend.G2P.Common
 
         public static string[] GetSymbols() => _masterList;
 
-        // ============================================================
-        // V2 dynamic symbol table support (loaded from config.json)
-        // ============================================================
-        private static Dictionary<string, int>? _dynamicSymbolToId;
-
-        /// <summary>
-        /// Initialize from the dynamic symbol table loaded from config.json
-        /// </summary>
-        public static void LoadDynamicSymbols(Dictionary<string, int> symbolToId)
-        {
-            _dynamicSymbolToId = symbolToId;
-            Console.WriteLine($"[Symbols] Loaded dynamic symbol table: {symbolToId.Count} symbols");
-        }
-
-        /// <summary>
-        /// Get an ID using the dynamic symbol table (dynamic table takes precedence)
-        /// </summary>
-        public static int GetIdV2(string symbol)
-        {
-            if (_dynamicSymbolToId != null && _dynamicSymbolToId.TryGetValue(symbol, out int id))
-            {
-                return id;
-            }
-            // Fall back to the static table
-            return GetId(symbol);
-        }
-
-        /// <summary>
-        /// Get a sequence of IDs using the dynamic symbol table
-        /// </summary>
-        public static long[] GetIdsV2(IEnumerable<string> symbols) => symbols.Select(s => (long)GetIdV2(s)).ToArray();
-
-        /// <summary>
-        /// Whether the dynamic symbol table has been loaded
-        /// </summary>
-        public static bool HasDynamicSymbols => _dynamicSymbolToId != null;
     }
 }

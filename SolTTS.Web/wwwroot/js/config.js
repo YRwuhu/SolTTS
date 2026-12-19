@@ -43,7 +43,6 @@ const Config = {
 
         // --- Core ---
         form.ResourcesDir.value = App.getProp(c, 'resourcesDir') || '';
-        form.UseEngineV2.checked = !!App.getProp(c, 'useEngineV2');
         form.GraphOptimizationLevel.value = App.getProp(c, 'graphOptimizationLevel') ?? 1;
         form.IntraOpNumThreads.value = App.getProp(c, 'intraOpNumThreads') ?? 0;
         form.InterOpNumThreads.value = App.getProp(c, 'interOpNumThreads') ?? 0;
@@ -68,6 +67,7 @@ const Config = {
         if (form.TopK) form.TopK.value = App.getProp(c, 'topK') ?? 15;
         if (form.Temperature) form.Temperature.value = App.getProp(c, 'temperature') ?? 1.0;
         if (form.StreamingChunkSize) form.StreamingChunkSize.value = App.getProp(c, 'streamingChunkSize') ?? 22;
+        if (form.VocoderRetriggerFactor) form.VocoderRetriggerFactor.value = App.getProp(c, 'vocoderRetriggerFactor') ?? 4.0;
         if (form.StreamingPreBufferChunks) form.StreamingPreBufferChunks.value = App.getProp(c, 'streamingPreBufferChunks') ?? 2;
         if (document.getElementById('cfg-speed-val')) {
              document.getElementById('cfg-speed-val').textContent = (App.getProp(c, 'speed') ?? 1.0).toFixed(1);
@@ -113,7 +113,6 @@ const Config = {
 
         cfg.ResourcesDir = form.ResourcesDir.value;
         cfg.DefaultAvatarId = form.DefaultAvatarId.value;
-        cfg.UseEngineV2 = form.UseEngineV2.checked;
         cfg.GraphOptimizationLevel = parseInt(form.GraphOptimizationLevel.value);
         cfg.IntraOpNumThreads = parseInt(form.IntraOpNumThreads.value);
         cfg.InterOpNumThreads = parseInt(form.InterOpNumThreads.value);
@@ -139,6 +138,7 @@ const Config = {
         cfg.TopK = parseInt(form.TopK?.value || 15);
         cfg.Temperature = parseFloat(form.Temperature?.value || 1.0);
         cfg.StreamingChunkSize = parseInt(form.StreamingChunkSize?.value || 22);
+        cfg.VocoderRetriggerFactor = parseFloat(form.VocoderRetriggerFactor?.value || 4.0);
         cfg.StreamingPreBufferChunks = parseInt(form.StreamingPreBufferChunks?.value || 2);
 
         // Inference

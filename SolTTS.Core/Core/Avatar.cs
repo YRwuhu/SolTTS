@@ -21,12 +21,6 @@ namespace SolTTS.Core.Core
         public string? Description { get; set; }
 
         /// <summary>
-        /// Engine version used by this voice. true = V2, false = V1.
-        /// Falls back to the global TTSConfig.UseEngineV2 when not specified.
-        /// </summary>
-        public bool? UseEngineV2 { get; set; }
-
-        /// <summary>
         /// Default/fallback reference audio ID. Used when the request does not specify one.
         /// </summary>
         public string DefaultReferenceId { get; set; } = "default";

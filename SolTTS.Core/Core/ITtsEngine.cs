@@ -78,7 +78,7 @@ namespace SolTTS.Core.Core
         public int TopK { get; set; } = 15;
 
         /// <summary>
-        /// Streaming chunk size. For the V1 engine this is the T2S sampling interval; for V2 it is the number of tokens generated per inference.
+        /// Streaming chunk size used as the V1 T2S sampling interval.
         /// </summary>
         public int StreamingChunkSize { get; set; } = 24;
 

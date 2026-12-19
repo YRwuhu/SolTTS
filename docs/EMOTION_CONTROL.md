@@ -2,7 +2,7 @@
 
 SolTTS supports guiding speech emotion without providing separate emotional reference recordings. At inference time, a pre-extracted unit direction vector (`τ̂`) is added to the reference speaker embedding before computing the VITS style condition.
 
-> Scope: V1 engine only. V2 uses a separate speaker encoder path (`sv.onnx`) and rejects explicit emotion requests with `NotSupportedException`. Enabled by default in the shipped configuration (`UseEmotionControl: true`).
+> Scope: V1 engine only. Enabled by default in the shipped configuration (`UseEmotionControl: true`). Emotion selection is explicit; SolTTS does not infer emotions from text.
 
 ## Architecture
 
@@ -21,6 +21,12 @@ ref_wav (32 kHz) ─────────────────────
 - `x_new = x_base + α · ||x_base|| · τ̂`, where `τ̂` is L2-normalized (`||τ̂|| = 1`) and `α` controls guidance strength relative to the base embedding norm.
 - When `emotionId` is omitted, set to `calm` (or aliases `neutral`/`none`/`off`), or `α <= 0`, injection is bypassed and `sv_emb` is passed unchanged.
 - Evaluated `(emotion, α) → (ge, ge_advanced)` pairs are cached per engine instance so repeated switches skip `prompt_encoder`.
+
+## Design References
+
+The control and evaluation direction is informed by [CosyVoice](https://github.com/QwenAudio/CosyVoice) and [Fish Speech](https://github.com/fishaudio/fish-speech): both document explicit speech direction and streamed audio output. SolTTS keeps its V1 contract deliberately narrower: callers select a catalog emotion with `emotionId` and tune its strength with `emotionAlpha`; there is no automatic emotion inference, free-form instruction field, or sub-sentence emotion tagging. Their models, runtimes, and protocol implementations are not included.
+
+For streaming, the useful comparison is observable behavior at the API and playback boundary: first PCM arrival, gaps between chunks, real-time factor, and browser playback gaps. These measurements remain separate so a fast API stream is not mistaken for uninterrupted playback.
 
 ## Emotion Taxonomy
 
@@ -60,6 +66,10 @@ EmotionVectorPath: emotion_vectors   # Relative to ResourcesDir
 EmotionAlpha: 0.3                    # Default α (accepted range: 0.0–1.5)
 UseEmotionProsodyPresets: false      # Optional speaking-rate nudge per emotion
 ```
+
+Each emotion entry in the vector manifest may set `default_alpha_multiplier`. When a request omits `emotionAlpha`, the engine uses `EmotionAlpha × default_alpha_multiplier` (capped at the supported maximum of 1.5). A request that explicitly supplies `emotionAlpha` uses that exact value and bypasses the manifest multiplier. For a weighted blend, default multipliers are averaged using the blend weights. Existing manifests without this field use `1.0`; both shipped ATRI manifests currently set every label to `1.0` until audio and ASR evaluation supports per-label calibration.
+
+The WebUI starts with the calibrated label default and only sends an explicit `emotionAlpha` after the user changes the slider. **Use label default** clears that override.
 
 ### Weighted Blending
 
@@ -186,18 +196,19 @@ python tools/emotion/extract_tau.py \
 ## Verification & Testing
 
 ```bash
-# Unit tests: catalog, aliases, blend parsing, strict validation, α=0 identity, V2 rejection
-dotnet test SolTTS.Tests --filter "EmotionDirection|EmotionEngineSupport"
+# Unit tests: catalog, aliases, blend parsing, vector loading, legacy V2 config compatibility
+dotnet test SolTTS.Tests --filter "EmotionDirection|EmotionAlphaMultiplier"
 
-# End-to-end α sweep
+# Fixed Chinese, English and Japanese suite; all 18 directional labels against calm, repeated α grid
 dotnet run --project tools/emotion_eval -c Release -- \
-  --config config.yaml --out _emotion_eval \
-  --emotions calm,happy,angry,crying,surprised,shy,excited \
-  --alphas 0.1,0.2,0.3,0.5 --repeats 2
+  --config config.yaml --resources resources --out _emotion_eval --suite --alphas 0.1,0.2,0.3,0.4,0.5 --repeats 2 \
+  --whisper-cli whisper-cli --whisper-model <local-model.bin> --blind-pairs 20 --seed 20261129
 
 # Objective acoustic metrics (speaker similarity, F0, energy)
 python tools/emotion/analyze_eval.py --eval-dir _emotion_eval --resources resources
 ```
+
+The suite writes `summary.csv`, per-language CER/WER and hard-gate results in `text_gate.csv`, and randomized baseline/candidate pairs plus a rating sheet under `blind_review/`. Chinese and Japanese WER use character tokens; English WER uses words. The answer key is separate from the rating sheet and includes the text to replay in Stream mode. Run the same command with `--tau emotion_vectors_atri19_candidate` and a separate `--out` directory to compare the ATRI candidate vectors.
 
 Verified runtime invariants:
 - `EmotionDirectionController` validates exact 20,480-d vector length, finite values, non-zero unit norm, manifest integrity, and rejects path-traversal filenames.
@@ -225,4 +236,19 @@ Verified runtime invariants:
 | `tools/emotion/` | Extraction (`extract_tau_atri.py`, `extract_tau.py`), decorrelation (`decorrelate_tau.py`), installation, and verification scripts |
 | `tools/emotion_annotation/` | Resumable batch annotation pipeline for 19-label corpora |
 | `SolTTS.Tests/EmotionDirectionTests.cs` | Unit tests for catalog, loading, blending, and α=0 invariants |
-| `SolTTS.Tests/EmotionEngineSupportTests.cs` | Unit tests for V1/V2 validation and rejection behavior |
+| `SolTTS.Tests/EmotionAlphaMultiplierTests.cs` | Per-label strength defaults and legacy V2 config compatibility |
+
+## ATRI 19-Label Evaluation (2026-12-05)
+
+The current vectors and the decorrelated candidate were evaluated with the same fixed Chinese, English, and Japanese sentences. Each language has one calm baseline and 18 emotion labels at α = 0.1, 0.2, 0.3, 0.4, and 0.5 (273 generated samples per vector set). A local `whisper.cpp` multilingual base model (`ggml-base.bin`, repository commit `79b1191`) transcribed each sample. The text gate passes a sample only when both CER and WER are no worse than that language's calm baseline.
+
+| Vector set | Chinese | English | Japanese |
+|---|---:|---:|---:|
+| Current `resources/emotion_vectors` | 54/90 | 46/90 | 41/90 |
+| Candidate `resources/emotion_vectors_atri19_candidate` | 58/90 | 41/90 | 25/90 |
+
+The candidate does not show a consistent improvement across languages, so it remains experimental. The label multipliers in both manifests remain `1.0`; no default emotion strength has changed. These results are a screening signal rather than proof of recognized word errors: there is one short sentence and one synthesis per language/label/α combination, the Japanese corpus is a single voice, and ASR can vary with T2S sampling. Inspect `summary.csv` and `text_gate.csv` in [`artifacts/emotion_eval_current`](../artifacts/emotion_eval_current/) and [`artifacts/emotion_eval_candidate`](../artifacts/emotion_eval_candidate/) for per-sample data.
+
+The candidate's `blind_review/` set contains 20 randomized calm/emotion pairs selected from text-gate-passing candidates. It helps assess whether the requested emotion is audible; its rating sheet is still blank.
+
+To compare the candidate directly with the shipped vectors, [`artifacts/vector_comparison_blind_review`](../artifacts/vector_comparison_blind_review/) contains 20 matched pairs sampled from the 68 same-language/emotion/α combinations that passed the text gate under both vector sets. Each pair uses the same sentence and request settings, with current and candidate vector versions hidden in randomized A/B order; the set is balanced across English (7), Japanese (7), and Chinese (6). Follow its `PLAYBACK_ORDER.txt`, use `playback_guide.csv`, and leave `answer_key.csv` closed while scoring naturalness, emotion clarity, voice identity, and pronunciation stability. Then reveal the mapping and replay both vector paths in WebUI Stream mode to score streaming experience. The five dimensions have equal 20% weight. These human ratings and browser playback-gap measurements remain outstanding, so neither the candidate vectors nor new stream/pre-buffer values should become defaults yet.

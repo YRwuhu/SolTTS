@@ -13,7 +13,7 @@ namespace SolTTS.Core.Frontend.BERT
     ///
     /// Semantics:
     ///   - Caches the `Extract` return value `float[rows, hidden]`; **callers must treat it as read-only**
-    ///     (both V1 and V2 currently Buffer.BlockCopy and discard, without mutation).
+    ///     (the V1 engine copies the data before using it, without mutation).
     ///   - The key includes word2ph so the same text under different segmentation/alignment cannot collide.
     ///   - Eviction policy: FIFO with a fixed capacity to prevent unbounded growth.
     /// </summary>

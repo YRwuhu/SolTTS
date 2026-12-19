@@ -281,5 +281,6 @@ namespace SolTTS.Core.Core
         public string? Reason { get; set; }
         public int? SampleCount { get; set; }
         public double? Consistency { get; set; }
+        public float DefaultAlphaMultiplier { get; set; } = 1f;
     }
 }

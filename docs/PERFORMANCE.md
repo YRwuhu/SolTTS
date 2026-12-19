@@ -77,3 +77,31 @@ These experiments were benchmarked and intentionally left disabled or unshipped:
 Single-sentence synthesis spends roughly 85% of its wall time in the autoregressive T2S decoder (~95 steps per sentence). On the shipped flat-KV graph, ORT profiling attributes **37.1%** of step time to `DynamicQuantizeMatMul` and **38.7%** to layout operators (`Transpose`, `Concat`, `Reshape`, `Unsqueeze`).
 
 After eliminating 48 per-layer KV layout chains via `fuse_kv_layout.py`, a CPU decode step runs within ~10% of single-core DRAM read bandwidth for the 72.5 MiB weight set (~7.4 ms floor at `kv=1`, plus up to ~6 ms of KV streaming at `kv=320`). Because each step consists of 97 small single-token matvecs and crosses a 48-tensor KV boundary, neither additional CPU threads nor naive GPU offload improves latency. Further substantial speedups require either device-resident KV caches (eliminating per-step host↔device transfers) or multi-token verification per forward pass — both are analyzed in [DECODER_BASELINE.md](DECODER_BASELINE.md) and [GPU_TRACK_PLAN.md](GPU_TRACK_PLAN.md).
+
+## Streaming Retest Matrix
+
+`tools/latency_bench` repeats and interleaves the current configuration with a chunk-size × vocoder-retrigger grid. It writes raw per-run first-chunk latency, p50/p95 inter-chunk interval, total time, audio duration, RTF and real-time rate to CSV, then reports p50/p95 summaries:
+
+```powershell
+dotnet run --project tools/latency_bench -c Release -- `
+  --resources resources --n 10 `
+  --chunk-sizes 12,16,22,32 --vfs 1.5,2,3,4 `
+  --out artifacts/stream_bench.csv
+```
+
+The WebUI's `StreamingPreBufferChunks` is a client playback setting. Its stream panel counts playback gaps, so compare it with the same text, voice, server configuration and browser device. Backend chunk metrics and browser playback-gap counts measure different stages. No controlled browser pre-buffer comparison is recorded yet.
+
+### Re-test (2026-12-05)
+
+The V1 ATRI models were available on the reference PC (Ryzen 5 5500, RX 5500 XT 4 GB, Vulkan). The same Japanese text was synthesized in eight interleaved repetitions per setting. The gap column below is the p95 across each run's p95 inter-chunk interval; total time and RTF are per-run medians.
+
+| Chunk / retrigger | First chunk p50 / p95 | Gap p95 | Median RTF | Median total |
+|---|---:|---:|---:|---:|
+| **22 / 4 (current)** | 847 / 1,162 ms | 2,134 ms | 0.595 | 5,471 ms |
+| 22 / 2 | 814 / 1,140 ms | 1,278 ms | **0.565** | **4,900 ms** |
+| 12 / 4 | **467** / 1,110 ms | 1,262 ms | 0.611 | 5,157 ms |
+| 12 / 2 | 660 / **931** ms | **1,099** ms | 0.658 | 6,116 ms |
+
+On this run, `(22,2)` improved every listed metric against the current setting, while `(12,4)` had the lowest median first-chunk latency and `(12,2)` had the lowest first-chunk p95 and gap p95 but a slower median RTF and total time. Treat `(22,2)` as the most promising next candidate, not a confirmed replacement: eight runs are still a small sample, and no controlled browser playback-gap or blind listening comparison has been completed. Raw per-run data is in [`artifacts/stream_retest.csv`](../artifacts/stream_retest.csv); earlier exploratory runs are retained as `stream_baseline.csv`, `stream_grid.csv`, and `stream_confirm.csv`.
+
+Keep `StreamingChunkSize`, `VocoderRetriggerFactor`, and pre-buffer defaults unchanged until stable repeated baseline/candidate results meet the text-accuracy gate and the blind listening review improves the weighted score. The recorded backend matrix does not measure playback gaps in a browser, and therefore does not evaluate pre-buffer settings.

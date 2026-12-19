@@ -48,8 +48,7 @@ namespace SolTTS.Web.Services
 
             if (catalog == null)
                 throw new ArgumentException(
-                    "Emotion control is not available for the current engine. " +
-                    "The V2 engine has no emotion support; set UseEngineV2=false to use V1 emotion control.");
+                    "Emotion control is not available. Enable UseEmotionControl and load the configured emotion vectors.");
 
             if (!config.UseEmotionControl)
                 throw new ArgumentException(

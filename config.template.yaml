@@ -21,9 +21,6 @@ Avatars:
     Text: 'そうでした。時間もありませんし、そちらを優先します'
     Language: ja                  # Reference audio language (zh/en/ja)
 
-# Global engine setting: false uses SolTTS V1-series models
-UseEngineV2: false
-
 # --- ONNX Runtime performance and parallelism ---
 # IntraOpNumThreads: threads for intra-operator parallelism. Recommended: physical core count (e.g., 4, 8, 16); 0 = automatic
 # (On macOS, automatic mode selects performance P-cores to avoid slowdown from efficiency cores.)

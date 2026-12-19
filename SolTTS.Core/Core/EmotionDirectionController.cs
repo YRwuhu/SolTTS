@@ -30,6 +30,7 @@ namespace SolTTS.Core.Core
 
         private readonly Dictionary<string, float[]> _tau = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, EmotionInfo> _info = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, float> _defaultAlphaMultipliers = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _loadErrors = new();
 
         /// <summary>Directory containing the τ files.</summary>
@@ -68,6 +69,7 @@ namespace SolTTS.Core.Core
         {
             _tau.Clear();
             _info.Clear();
+            _defaultAlphaMultipliers.Clear();
             _loadErrors.Clear();
             Dim = 0;
             Source = null;
@@ -196,6 +198,7 @@ namespace SolTTS.Core.Core
             double? consistency = null;
             string? quality = null;
             string? qualityReason = null;
+            float defaultAlphaMultiplier = 1f;
             if (entry.ValueKind == JsonValueKind.Object)
             {
                 if (entry.TryGetProperty("n_samples", out var ns) && ns.TryGetInt32(out int n)) samples = n;
@@ -203,9 +206,25 @@ namespace SolTTS.Core.Core
                 if (entry.TryGetProperty("consistency", out var c) && c.TryGetDouble(out double cv)) consistency = cv;
                 quality = GetString(entry, "quality");
                 qualityReason = GetString(entry, "quality_reason");
+                if (entry.TryGetProperty("default_alpha_multiplier", out var multiplier))
+                {
+                    if (multiplier.ValueKind == JsonValueKind.Number
+                        && multiplier.TryGetSingle(out var parsedMultiplier)
+                        && float.IsFinite(parsedMultiplier)
+                        && parsedMultiplier >= 0f
+                        && parsedMultiplier <= 5f)
+                    {
+                        defaultAlphaMultiplier = parsedMultiplier;
+                    }
+                    else
+                    {
+                        _loadErrors.Add($"{id}: invalid default_alpha_multiplier; using 1.0");
+                    }
+                }
             }
 
             _tau[id] = vec;
+            _defaultAlphaMultipliers[id] = defaultAlphaMultiplier;
             var readiness = EmotionReadiness.Ready;
             string? reason = null;
             if (string.Equals(quality, "experimental", StringComparison.OrdinalIgnoreCase))
@@ -241,6 +260,7 @@ namespace SolTTS.Core.Core
                 Reason = reason,
                 SampleCount = samples,
                 Consistency = consistency,
+                DefaultAlphaMultiplier = defaultAlphaMultiplier,
             };
         }
 
@@ -357,6 +377,27 @@ namespace SolTTS.Core.Core
                 Readiness = d.IsBaseline ? EmotionReadiness.Baseline : EmotionReadiness.Unavailable,
                 Reason = d.IsBaseline ? null : "not loaded",
             }).ToArray();
+
+        /// <summary>
+        /// Return the weight-averaged default strength multiplier for a label or weighted blend.
+        /// Explicit request α values are resolved by the caller and bypass this calibration.
+        /// </summary>
+        public float GetDefaultAlphaMultiplier(string? emotion)
+        {
+            if (!EmotionCatalog.TryParseBlend(emotion, out var components, out _, out _)
+                || components.Count == 0)
+                return 1f;
+
+            float weightSum = 0f;
+            float multiplierSum = 0f;
+            foreach (var (id, weight) in components)
+            {
+                weightSum += weight;
+                multiplierSum += weight * (_defaultAlphaMultipliers.TryGetValue(id, out var value) ? value : 1f);
+            }
+
+            return weightSum > 0f ? multiplierSum / weightSum : 1f;
+        }
 
         /// <summary>
         /// Resolve a request emotion (single label or blend such as "happy+shy" / "happy:0.6,shy:0.4")

@@ -21,7 +21,7 @@
     <!-- MiSans — bundled locally (variable font, Apache-2.0) -->
     <link rel="stylesheet" href="fonts/misans/MiSansVF.min.css?v=5.0.0">
     <link rel="stylesheet" href="css/hyperos.css?v=20261018">
-    <link rel="stylesheet" href="css/style.css?v=20261018">
+    <link rel="stylesheet" href="css/style.css?v=20261205.1">
 </head>
 <body>
     <div class="mx-app">
@@ -170,16 +170,6 @@
                             <div class="stat-value" id="stat-avatar-count">--</div>
                             <div class="stat-unit">Voices available</div>
                         </div>
-                        <div class="card stat-card" style="--stat-accent: var(--mx-blue);">
-                            <div class="stat-label">
-                                <span class="stat-icon">
-                                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-                                </span>
-                                V2 Engine
-                            </div>
-                            <div class="stat-value" id="stat-v2-enabled">--</div>
-                            <div class="stat-unit">GPT-SoVITS</div>
-                        </div>
                     </div>
 
                     <div class="dashboard-bottom">
@@ -238,7 +228,7 @@
                     <div class="mx-page-head">
                         <div>
                             <h1 class="mx-page-title">Voice Library</h1>
-                            <p class="mx-page-sub">Manage voices, engine bindings, and reference audio</p>
+                            <p class="mx-page-sub">Manage voices and reference audio</p>
                         </div>
                     </div>
 
@@ -257,7 +247,6 @@
                                         <tr>
                                             <th>ID</th>
                                             <th>Name</th>
-                                            <th>Engine</th>
                                             <th>Reference Audio</th>
                                             <th>Actions</th>
                                         </tr>
@@ -301,15 +290,7 @@
                                         </div>
                                     </div>
                                     <div class="config-group">
-                                        <h3>Engine Binding</h3>
-                                        <div class="field">
-                                            <label>Engine Mode</label>
-                                            <select name="UseEngineV2">
-                                                <option value="null">Follow global default (GLOBAL)</option>
-                                                <option value="true">Force GPT-SoVITS (V2)</option>
-                                                <option value="false">Force Genie-TTS (V1)</option>
-                                            </select>
-                                        </div>
+                                        <h3>Voice Defaults</h3>
                                         <div class="field">
                                             <label>Default Reference Audio</label>
                                             <select name="DefaultReferenceId" class="styled-select">
@@ -399,9 +380,6 @@
 
                         <div class="config-group">
                             <h3>Synthesis Defaults</h3>
-                            <div class="field checkbox-field">
-                                <label><input type="checkbox" name="UseEngineV2"> Prefer V2 engine globally</label>
-                            </div>
                             <div class="field">
                                 <label><span data-i18n="Default speed (Speed:">Default speed (Speed:</span> <span id="cfg-speed-val">1.0</span>)</label>
                                 <input type="range" name="Speed" min="0.5" max="2.0" step="0.1">
@@ -424,9 +402,13 @@
                                     <input type="number" name="StreamingChunkSize" min="4" max="128">
                                 </div>
                                 <div class="field">
-                                    <label>Streaming pre-buffer chunks</label>
-                                    <input type="number" name="StreamingPreBufferChunks" min="0" max="10">
+                                    <label>Vocoder retrigger factor</label>
+                                    <input type="number" name="VocoderRetriggerFactor" min="1.2" max="4.0" step="0.1">
                                 </div>
+                            </div>
+                            <div class="field">
+                                <label>Streaming pre-buffer chunks</label>
+                                <input type="number" name="StreamingPreBufferChunks" min="0" max="10">
                             </div>
                         </div>
 
@@ -530,21 +512,6 @@
                                 <div class="range-value" id="pg-speed-val">1.0</div>
                             </div>
 
-                            <div id="v2-params" style="display:none;">
-                                <div class="field">
-                                    <label>Sampling temperature (Temperature)</label>
-                                    <input type="number" id="pg-temp" step="0.1" value="1.0">
-                                </div>
-                                <div class="field">
-                                    <label>Noise scale (NoiseScale)</label>
-                                    <input type="number" id="pg-noise" step="0.05" value="0.35">
-                                </div>
-                                <div class="field">
-                                    <label>Top-K samples</label>
-                                    <input type="number" id="pg-topk" value="15">
-                                </div>
-                            </div>
-
                             <div class="field">
                                 <label>Reference Audio</label>
                                 <select id="pg-ref-id" class="styled-select">
@@ -565,6 +532,7 @@
                                 <label>Emotion intensity α</label>
                                 <input type="range" id="pg-emotion-alpha" min="0" max="1.5" step="0.05" value="0.3">
                                 <div class="range-value" id="pg-emotion-alpha-val">0.30</div>
+                                <button type="button" class="text-btn" id="pg-emotion-alpha-reset">Use label default</button>
                             </div>
 
                             <div class="field">
@@ -606,6 +574,10 @@
                                 <div class="perf-item">
                                     <span class="perf-label">Real-Time Factor (RTF)</span>
                                     <span class="perf-value" id="perf-rtf">--</span>
+                                </div>
+                                <div class="perf-item">
+                                    <span class="perf-label">Playback gaps</span>
+                                    <span class="perf-value" id="perf-gaps">--</span>
                                 </div>
                             </div>
                             <div id="pg-download-area" class="download-area"></div>

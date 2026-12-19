@@ -112,6 +112,13 @@ Targets the 14–34 ms/step KV readback + 4 ms/step upload penalty.
 4. **C-3 (Persistent KV ping-pong)**: Bind 48 persistent device buffers per engine instance (explicit buffer identity, not `sticky` content hashing). `TtsEnginePool` with `PoolCapacity > 1` requires per-engine device state or serialized decoder access.
 5. **C-4 (Reproducible build)**: Maintain changes as a pinned patch set against `onnxruntime-ggml` `v0.2.0` so `SolTTS.Core/third_party/onnxruntime_ggml.dll` is reproducibly rebuildable.
 
+#### C-0 status (2026-12-05)
+
+- The packaged Vulkan provider still initializes a GPU session on the reference PC: `prompt_encoder.onnx` opened in 350 ms and ggml selected the Radeon RX 5500 XT. This confirms the current GPU path, but does not test device-bound `OrtValue` input or allocator copies.
+- The isolated CPU-only provider reached ORT's `CreateAllocator` and `Info` callbacks with a host-backed stub, then access-violated during session initialization before `Alloc` was called. The same failure occurred when registering a CPU allocator, so this stub is not a valid C-0 proof and C-0 remains **not passed**.
+- The GPU-mode probe registered GPU `OrtEpDevice`s and reached `CreateEp`; the CPU-only build then returned the expected “no GPU backend” error. Building the modified provider against the pinned Vulkan library with the installed VS 2017 linker fails on newer MSVC runtime symbols (including `__std_find_trivial_2` and `__CxxFrameHandler4`). A probe built with a matching Vulkan toolchain is still required before C-1.
+- No default provider, model, or integration-package file was changed for this investigation.
+
 - **Gate**: Per-step host↔device traffic `< 1 MiB`, logits cosine `≥ 0.99999`, step `≤ 6 ms` at `kv=160`, bit-identical audio via `tools/audio_cmp`. Stop if step remains `> 8 ms` after C-1 + C-2.
 - **Ceiling note**: At 4.0–5.0 ms GPU compute vs 7.9–8.6 ms CPU, a zero-overhead 1-token GPU decoder caps at ~1.7–2.1× speedup.
 
