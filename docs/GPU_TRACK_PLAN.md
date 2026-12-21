@@ -146,7 +146,7 @@ Targets the remaining `emit_ms` (1.1–1.6 ms) + `alloc_ms` (1.4–1.6 ms) = 2.5
 - Always measure GPU timings at `kv ≥ 128` (above `sticky`'s 256 KiB floor) and confirm `claimed N of N` in `ORT_GGML_LOG=debug`.
 
 **Out of scope (previously measured and rejected):**
-- Full Rust decoder rewrite (1.05–1.3× realistic ceiling), INT4 `MatMulNBits` (9× slower), ORT thread/arena sweeps on the flat decoder (no net gain), `sticky`-based KV residency (incompatible with per-step mutations), single-tensor KV packing (slower on ORT's path), and any inference path that alters logits or audio distribution.
+- INT4 `MatMulNBits` (9× slower), ORT thread/arena sweeps on the flat decoder (no net gain), `sticky`-based KV residency (incompatible with per-step mutations), single-tensor KV packing (slower on ORT's path), and any inference path that alters logits or audio distribution.
 
 ## 5. Reference Tooling in This Repository
 
@@ -157,7 +157,7 @@ Targets the remaining `emit_ms` (1.1–1.6 ms) + `alloc_ms` (1.4–1.6 ms) = 2.5
 | `tools/ggml_probe` | Plugin graph-claim coverage and unsupported-op listing |
 | `tools/xfer_probe`, `tools/kv_pack_probe`, `tools/kv_traffic` | KV transfer, packing, and memory-traffic probes |
 | `tools/audio_cmp` | Fresh-session seeded A-vs-A / A-vs-B audio comparison |
-| `tools/dml_probe`, `tools/rust_probe`, `tools/nbits_probe`, `tools/runtime_ab` | Negative-result benchmark harnesses |
+| `tools/dml_probe`, `tools/nbits_probe`, `tools/runtime_ab` | Negative-result benchmark harnesses |
 | `tools/converter/fuse_kv_layout.py`, `verify_kv_layout.py` | Shipped native-KV layout converter and verifier |
 | `tools/converter/export_decoder_body.py`, `export_multiposition.py` | Sampler-free and multi-position experimental exporters |
 | `tools/converter/rewrite_argmax_as_topk.py`, `drop_noop_layout.py` | Experiment converters for GPU claim and value-checked layout passes |

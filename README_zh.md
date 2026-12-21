@@ -115,7 +115,6 @@ curl http://localhost:5000/api/tts/emotions
 | `ParallelSentenceDegree` | `3` | 非流式多句合成的最大并行解码句数（设为 `1` 关闭） |
 | `VocoderRetriggerFactor` | `4.0` | 流式声码器重触发阈值增长因子（`1.2`–`4.0`），越高越能减少重复计算 |
 | `UseEmotionControl` | `true` | 启用情感向量注入（配合 `EmotionVectorPath`、`EmotionAlpha`、`UseEmotionProsodyPresets`） |
-| `UseNativeAudio` | `false` | 启用可选的 Rust `sol_audio` 库处理 CLI 实时播放环形缓冲与 DSP |
 | `G2P.Languages` | `["zh", "ja"]` | 启用的语种组合（从 `zh`、`en`、`ja` 中任选两种） |
 
 完整配置项和调优注释见 [`config.template.yaml`](config.template.yaml)。
@@ -141,7 +140,6 @@ dotnet build SolTTS.sln -c Release
 - **模型资源**：ONNX 权重文件不纳入 Git 跟踪。可从 Release 压缩包复制 `resources/`，或通过 WebUI 的模型转换功能从 GPT-SoVITS v2ProPlus 权重（`.ckpt` / `.pth`）自行转换。
 - **模型转换环境（Linux / macOS）**：仅在使用模型转换器时需要 Python。运行一次 `./init-env.sh`（Linux）或 `./init-env-mac.sh`（macOS）即可创建 `tools/converter/.venv`。
 - **GPU 声码器插件**：Windows 构建默认携带 `SolTTS.Core/third_party/onnxruntime_ggml.dll`；Linux/macOS 下载方式和环境变量配置见 [SolTTS.Core/third_party/README.md](SolTTS.Core/third_party/README.md)。
-- **可选 Rust 音频库**：如需开启 `UseNativeAudio: true`，需先用 Cargo 编译 `native/sol_audio`，见 [native/sol_audio/README.md](native/sol_audio/README.md)。
 - **Docker**：根目录提供多阶段构建的 `Dockerfile`（构建上下文需包含 `resources-minimal/`，默认暴露 `5000` 端口）。
 
 ## 性能数据
@@ -163,8 +161,7 @@ dotnet build SolTTS.sln -c Release
 SolTTS.Core/          V1 推理引擎、G2P/BERT 前端、情感控制与 C# SDK
 SolTTS.Web/           ASP.NET Core 服务端、Scalar OpenAPI 文档与 WebUI 前端
 SolTTS.CLI/           命令行与交互式合成客户端
-SolTTS.Tests/         单元测试（G2P、变调、情感控制、Native Audio）
-native/sol_audio/     可选 Rust 动态库，提供实时音频环形缓冲与 DSP 原语
+SolTTS.Tests/         单元测试（G2P、变调、情感控制）
 tools/                模型转换脚本、情感向量提取工具与性能基准工具
 docs/                 技术文档与性能/实验报告
 ```
@@ -176,7 +173,6 @@ docs/                 技术文档与性能/实验报告
 - [docs/DECODER_BASELINE.md](docs/DECODER_BASELINE.md) — V1 语义解码器算子剖析、KV 布局重写与 CPU/GPU 对比
 - [docs/GPU_TRACK_PLAN.md](docs/GPU_TRACK_PLAN.md) — 解码器 GPU 常驻与多 Token 验证方案的可行性分析与分阶段设计
 - [docs/ATRI_EMOTION_REPORT.md](docs/ATRI_EMOTION_REPORT.md) — ATRI 语料标注与 19 类情感方向向量评估报告
-- [native/sol_audio/README.md](native/sol_audio/README.md) — Rust 实时音频原语库构建与启用说明
 
 ## 许可证与致谢
 

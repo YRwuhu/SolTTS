@@ -30,8 +30,7 @@ await foreach (var c in sdk.PredictStreamAsync(streamText, new TtsOptions(), con
     samples += c.Length;
 }
 Console.WriteLine($"[check] streaming chunks={chunks} samples={samples} duration={samples / 32000.0:F2}s");
-Console.WriteLine($"[check] native audio={(NativeAudio.IsAvailable ? "available" : "unavailable (managed fallback)")}, " +
-                  $"useNativeAudio={config.UseNativeAudio}, parallelSentences={config.ParallelSentenceDegree}");
+Console.WriteLine($"[check] parallelSentences={config.ParallelSentenceDegree}");
 
 // 3-sentence text should produce at least 1 second of audio; streaming should have at least 1 chunk
 bool ok = full.Audio.Length > 32000 && full.TokenCount > 0 && chunks > 0 && samples > 32000;

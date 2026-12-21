@@ -141,9 +141,6 @@ venv/
 # ggml plugin EP binary (56 MB; see SolTTS.Core/third_party/README.md)
 SolTTS.Core/third_party/*.dll
 
-# Rust native audio crate build output (see native/sol_audio/README.md)
-native/sol_audio/target/
-
 # Emotion control temp artifacts (local evaluation / dataset staging)
 _downloads/
 _emotion_eval_cli/

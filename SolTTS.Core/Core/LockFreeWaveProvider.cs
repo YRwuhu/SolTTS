@@ -19,25 +19,11 @@ namespace SolTTS.Core.Core
         private long _readPosition;
         private volatile bool _readFully = true; // If true, return silence when buffer is empty instead of returning 0
 
-        /// <summary>Native SPSC ring buffer handle (0 means the managed implementation is used).</summary>
-        private readonly IntPtr _nativeRing;
-        private readonly bool _useNative;
-
-        public LockFreeWaveProvider(WaveFormat format, int bufferSize = 65536 * 32, bool useNative = false)
+        public LockFreeWaveProvider(WaveFormat format, int bufferSize = 65536 * 32)
         {
             _waveFormat = format;
             _bufferSize = bufferSize;
-            _useNative = useNative && NativeAudio.IsAvailable;
-            if (_useNative)
-            {
-                // Native buffer size is in bytes; it is internally rounded up to a power of two
-                _nativeRing = NativeAudio.RingCreate(bufferSize);
-                _buffer = Array.Empty<byte>();
-            }
-            else
-            {
-                _buffer = new byte[bufferSize];
-            }
+            _buffer = new byte[bufferSize];
         }
 
         public WaveFormat WaveFormat => _waveFormat;
@@ -56,7 +42,6 @@ namespace SolTTS.Core.Core
         {
             get
             {
-                if (_useNative) return NativeAudio.RingAvailable(_nativeRing);
                 return (int)(Volatile.Read(ref _writePosition) - Volatile.Read(ref _readPosition));
             }
         }
@@ -69,12 +54,6 @@ namespace SolTTS.Core.Core
         /// </summary>
         public void AddSamples(byte[] buffer, int offset, int count)
         {
-            if (_useNative)
-            {
-                NativeAudio.RingWrite(_nativeRing, buffer.AsSpan(offset, count));
-                return;
-            }
-
             long writePos = _writePosition; 
             long readPos = Volatile.Read(ref _readPosition);
 
@@ -102,15 +81,7 @@ namespace SolTTS.Core.Core
         /// </summary>
         public int Read(byte[] buffer, int offset, int count)
         {
-            int toRead;
-            if (_useNative)
-            {
-                toRead = NativeAudio.RingRead(_nativeRing, buffer.AsSpan(offset, count));
-            }
-            else
-            {
-                toRead = ReadManaged(buffer, offset, count);
-            }
+            int toRead = ReadManaged(buffer, offset, count);
 
             // Fill the rest with silence if ReadFully is true
             if (toRead < count && _readFully)
@@ -158,24 +129,14 @@ namespace SolTTS.Core.Core
         /// </summary>
         public void Clear()
         {
-            if (_useNative)
-            {
-                NativeAudio.RingClear(_nativeRing);
-                return;
-            }
-
             // Resetting is tricky in lock-free if threads are active. Use with caution or when stopped.
             _writePosition = 0;
             _readPosition = 0;
             _buffer.AsSpan().Clear();
         }
-        /// <summary>Whether the native ring buffer is currently in use (diagnostics only).</summary>
-        public bool IsNative => _useNative;
 
         public void Dispose()
         {
-            if (_useNative)
-                NativeAudio.RingDestroy(_nativeRing);
         }
     }
 }

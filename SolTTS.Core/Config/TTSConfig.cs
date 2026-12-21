@@ -468,13 +468,6 @@ namespace SolTTS.Core.Config
         public bool WasapiExclusiveMode { get; set; } = true;
         public int LockFreeBufferSize { get; set; } = 65536 * 32;
 
-        /// <summary>
-        /// Use native/sol_audio (Rust) for real-time audio primitives: SPSC ring buffer,
-        /// first-order high-pass filter, crossfade, float→PCM16. Falls back to the managed implementation when the DLL is
-        /// missing or the version does not match. This path only affects playback-side DSP, not inference or audio content. Default false.
-        /// </summary>
-        public bool UseNativeAudio { get; set; } = false;
-
         // ============================================================
         // Debug and inference configuration
         // ============================================================

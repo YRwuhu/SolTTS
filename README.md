@@ -116,7 +116,6 @@ Commonly adjusted options:
 | `ParallelSentenceDegree` | `3` | Max sentences decoded concurrently for non-streaming requests (`1` disables). |
 | `VocoderRetriggerFactor` | `4.0` | Streaming vocoder retrigger growth factor (`1.2`–`4.0`). Higher values reduce redundant vocoder calls. |
 | `UseEmotionControl` | `true` | Enable emotion vector injection (`EmotionVectorPath`, `EmotionAlpha`, `UseEmotionProsodyPresets`). |
-| `UseNativeAudio` | `false` | Use the optional Rust `sol_audio` library for CLI playback DSP and ring buffering. |
 | `G2P.Languages` | `["zh", "ja"]` | Active language pair (any two of `zh`, `en`, `ja`). |
 
 See [`config.template.yaml`](config.template.yaml) for the complete reference.
@@ -142,7 +141,6 @@ Self-contained publish scripts are provided for each platform:
 - **Model resources**: ONNX model weights are not tracked in git. Copy `resources/` from a release package or convert your own GPT-SoVITS v2ProPlus checkpoints (`.ckpt` / `.pth`) via the WebUI converter.
 - **Model converter environment (Linux / macOS)**: Python is only needed if you use the built-in model converter. Run `./init-env.sh` (Linux) or `./init-env-mac.sh` (macOS) once to create `tools/converter/.venv`.
 - **GPU vocoder plugin**: Windows builds bundle `SolTTS.Core/third_party/onnxruntime_ggml.dll`. For Linux/macOS or custom paths, see [SolTTS.Core/third_party/README.md](SolTTS.Core/third_party/README.md).
-- **Optional Rust audio library**: Build `native/sol_audio` with Cargo if you want `UseNativeAudio: true`. See [native/sol_audio/README.md](native/sol_audio/README.md).
 - **Docker**: A multi-stage `Dockerfile` is included at the repository root (expects a `resources-minimal/` directory in the build context and exposes port `5000`).
 
 ## Performance
@@ -164,8 +162,7 @@ Detailed benchmarks, decoder profiling, and investigated trade-offs are document
 SolTTS.Core/          V1 inference engine, G2P/BERT frontend, emotion controller, SDK
 SolTTS.Web/           ASP.NET Core HTTP server, Scalar OpenAPI UI, and WebUI frontend
 SolTTS.CLI/           Command-line and interactive synthesis client
-SolTTS.Tests/         Unit tests (G2P, tone sandhi, emotion control, native audio)
-native/sol_audio/     Optional Rust cdylib for real-time audio ring buffer and DSP primitives
+SolTTS.Tests/         Unit tests (G2P, tone sandhi, emotion control)
 tools/                Model conversion scripts, emotion vector extraction, and benchmark harnesses
 docs/                 Technical documentation and benchmark reports
 ```
@@ -177,7 +174,6 @@ docs/                 Technical documentation and benchmark reports
 - [docs/DECODER_BASELINE.md](docs/DECODER_BASELINE.md) — V1 semantic decoder profiling, KV-layout rewrite, and CPU vs. GPU analysis
 - [docs/GPU_TRACK_PLAN.md](docs/GPU_TRACK_PLAN.md) — Feasibility analysis and staged design for GPU-resident decoder offload and multi-token verification
 - [docs/ATRI_EMOTION_REPORT.md](docs/ATRI_EMOTION_REPORT.md) — ATRI corpus annotation and 19-label direction vector evaluation report
-- [native/sol_audio/README.md](native/sol_audio/README.md) — Building and enabling the Rust audio primitives library
 
 ## License & Acknowledgements
 

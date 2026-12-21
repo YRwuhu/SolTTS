@@ -48,7 +48,6 @@ With the default V1 configuration (Vulkan GPU vocoder, native KV layout, paralle
 | BERT feature cache | `UseBertCache: true` | Reuses aligned BERT features (256-entry FIFO cache), avoiding a ~280–390 ms forward pass on repeated text |
 | Single-flatten BERT layout | `TtsEngineV1` frontend | Removes two array round-trip copies per request (`float[,] → 1-D` for reference BERT and `1-D → 2-D → 1-D` per sentence); reference BERT is flattened once and cached |
 | Emotion `ge` cache | `(emotion, α) → (ge, ge_advanced)` cache | Skips `prompt_encoder` when switching back to a previously evaluated emotion/α |
-| Optional Rust audio primitives | `UseNativeAudio: true` (`native/sol_audio`) | `AudioPipeline` p99 27.0 → 4.1 µs (mean 12.1 → 3.3 µs); SPSC ring buffer 0.92 → 0.047 µs per 1024-byte block, zero managed allocations |
 
 ## Investigated & Rejected Approaches
 

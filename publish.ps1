@@ -56,16 +56,6 @@ if (Test-Path "tools/converter") {
     }
 }
 
-# Native audio primitives (optional): sol_audio.dll is copied by the csproj None items during publish.
-# This is only a verification hint to avoid silent fallback when the release uses UseNativeAudio=true.
-$nativeDll = Join-Path $PublishDir "sol_audio.dll"
-if (Test-Path $nativeDll) {
-    Write-Host "✅ Native audio library included: sol_audio.dll" -ForegroundColor Green
-} else {
-    Write-Host "⚠️  sol_audio.dll not found (UseNativeAudio will fall back to the managed implementation)." -ForegroundColor Yellow
-    Write-Host "    For the native implementation, run: cd native/sol_audio && cargo build --release" -ForegroundColor Yellow
-}
-
 Write-Host "`n✅ Publish complete! All files are in: $(Resolve-Path $PublishDir)" -ForegroundColor Green
 Write-Host "Run hints:"
 Write-Host "  - Run the Web service: ./$PublishDir/sol-server.exe"

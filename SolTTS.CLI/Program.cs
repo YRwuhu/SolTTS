@@ -333,7 +333,7 @@ namespace SolTTS.CLI
             var sw = Stopwatch.StartNew();
 
             var ttsFormat = new WaveFormat(sdk.SamplingRate, 16, 1);
-            var lockFreeProvider = new LockFreeWaveProvider(ttsFormat, sdk.Config.LockFreeBufferSize, sdk.Config.UseNativeAudio)
+            var lockFreeProvider = new LockFreeWaveProvider(ttsFormat, sdk.Config.LockFreeBufferSize)
             {
                 ReadFully = true
             };
@@ -368,7 +368,7 @@ namespace SolTTS.CLI
                 waveOut = unixPlayer;
             }
 
-            using var pipeline = new AudioPipeline(sdk.SamplingRate, 20, 20, sdk.Config.UseNativeAudio);
+            using var pipeline = new AudioPipeline(sdk.SamplingRate, 20, 20);
             var options = new TtsOptions { G2PPriorityMode = _priorityMode, EmotionId = _emotionId, EmotionAlpha = _emotionAlpha };
 
             int chunkCount = 0;

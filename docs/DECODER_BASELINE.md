@@ -1,6 +1,6 @@
 # V1 Semantic Decoder Baseline & Bottleneck Analysis
 
-This document records reproducible measurements for the V1 autoregressive T2S decoder (`t2s_stage_decoder`), covering CPU kernel profiles, the native KV-cache layout rewrite, GPU offload experiments (ggml/Vulkan and DirectML), and a Rust AVX2 matvec ceiling study.
+This document records reproducible measurements for the V1 autoregressive T2S decoder (`t2s_stage_decoder`), covering CPU kernel profiles, the native KV-cache layout rewrite, and GPU offload experiments (ggml/Vulkan and DirectML).
 
 - **Hardware**: AMD Ryzen 5 5500 (6C/12T), AMD Radeon RX 5500 XT 4 GB (Vulkan 1.3)
 - **Software**: Windows 10.0.26100, .NET 10.0.401, ONNX Runtime 1.30.0 (CPU EP), `onnxruntime-ggml` 0.2.0 (Vulkan), DirectML tested on ORT 1.23
@@ -11,7 +11,7 @@ This document records reproducible measurements for the V1 autoregressive T2S de
 2. **Native KV layout delivers 1.07–1.36× on CPU with bit-identical outputs.** Storing `past_k_*` as `[1,16,32,S]` and `past_v_*` as `[1,16,S,32]` eliminates 48 per-layer `Reshape`+`Transpose` chains (`369 → 273` layout ops). It is enabled by default (`UseNativeKvLayout: true`) and falls back automatically when `*_kvlayout.onnx` files are absent.
 3. **Naive GPU offload is 2–4× slower than CPU.** Rewriting 2 `ArgMax` nodes to `TopK(k=1)` lets `onnxruntime-ggml` claim 1301/1301 nodes (147.6 MiB resident weights), yet step latency is 25–43 ms (ggml) and 24–60 ms (DirectML) vs 7–14 ms on CPU. The GPU kernels themselves take ~3.8–4.5 ms; the rest is host-sampler flushes, graph rebuilds, and per-step host↔device copies across 48 KV tensors.
 4. **Device-resident KV changes the GPU equation.** Dropping the 48 `present_*` host readbacks cuts the single-flush 2-output ggml body from 24–43 ms down to 7.8–8.9 ms (4.45 ms actual GPU compute). Reaching ~4–6 ms requires a Vulkan allocator + IOBinding in the plugin (see [GPU_TRACK_PLAN.md](GPU_TRACK_PLAN.md)).
-5. **CPU alternatives have narrow ceilings.** After the native-KV rewrite, CPU sits within ~10% of single-core DRAM read bandwidth (~7.4 ms floor for 72.5 MiB INT8 weights at `kv=1`). ORT thread/arena sweeps yield no net gain on the flat decoder, INT4 `MatMulNBits` is 9× slower on single-token matvecs, and a full Rust AVX2 rewrite caps out at 1.05–1.3× realistic end-to-end speedup.
+5. **CPU alternatives have narrow ceilings.** After the native-KV rewrite, CPU sits within ~10% of single-core DRAM read bandwidth (~7.4 ms floor for 72.5 MiB INT8 weights at `kv=1`). ORT thread/arena sweeps yield no net gain on the flat decoder, and INT4 `MatMulNBits` is 9× slower on single-token matvecs.
 
 ## Reproducing the Measurements
 
@@ -189,18 +189,6 @@ Eliminating the 14–34 ms KV bus traffic via a plugin Vulkan allocator + `OrtIo
 
 ## Other Evaluated Alternatives
 
-### Hand-Written Rust AVX2 Matvecs (`tools/rust_probe`)
-
-Benchmarking 97 INT8 matvecs of the exact decoder dimensions (72.5 MiB weights) in Rust AVX2 vs ORT:
-
-| Implementation | p50 | Effective Bandwidth |
-|---|---:|---:|
-| ORT INT8 (full decoder step) | 7.40 ms | 9.8 GB/s |
-| Rust AVX2 matvecs (1 thread) | 4.89 ms | 14.5 GB/s |
-| Rust AVX2 matvecs (12 threads) | 8.05 ms | 8.8 GB/s |
-
-Single-threaded AVX2 runs the matvecs ~1.5× faster, while multi-threading degrades performance (confirming single-core DRAM saturation). Because matvecs represent ~66% of a step and the remaining ~2.5 ms covers LayerNorm, Softmax, RoPE, QKV splitting, KV concat, activation quantization, and sampling, a full Rust decoder rewrite lands at **1.05–1.3×** end-to-end — insufficient return for maintaining a second inference engine.
-
 ### INT4 Weight-Only Quantization (`tools/nbits_probe`)
 
 ORT's CPU `MatMulNBits` kernel runs at **100–112 ms/step** across the 97 single-token matvecs (~9× slower than INT8).
@@ -212,7 +200,6 @@ ORT's CPU `MatMulNBits` kernel runs at **100–112 ms/step** across the 97 singl
 | Native KV cache layout | 1.07–1.36× | **Shipped** (`UseNativeKvLayout: true`) |
 | Device-resident GPU decoder (IOBinding + fixed KV) | ~1.3–2.5× (4–6 ms est.) | Designed in [GPU_TRACK_PLAN.md](GPU_TRACK_PLAN.md) |
 | Multi-token verification (CPU/GPU) | 1.8–2.4× at 50–70% acceptance | Blocked on per-tensor `DynamicQuantizeLinear` scale drift |
-| Full Rust decoder rewrite | 1.05–1.3× | Not pursued |
 | Naive GPU offload (ggml / DirectML) | 0.2–0.4× | Rejected |
 | INT4 weights (`MatMulNBits`) | ~0.1× | Rejected |
 | Static activation quantization (`QLinearMatMul`) | 1.05×, numerically wrong | Rejected |

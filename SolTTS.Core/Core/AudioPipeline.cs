@@ -14,30 +14,22 @@ namespace SolTTS.Core.Core
         private readonly int _sampleRate;
         private readonly int _crossFadeSamples;
         private readonly HighPassFilter _hpFilter;
-        private readonly bool _useNative;
-        private readonly float _hpAlpha;
-        private readonly float[] _hpState = new float[2];
 
         private float[]? _prevChunkTail;
         private int _prevTailLen;
 
         private readonly object _lock = new();
 
-        public AudioPipeline(int sampleRate = 32000, int crossFadeMs = 20, int hpCutoff = 20, bool useNative = false)
+        public AudioPipeline(int sampleRate = 32000, int crossFadeMs = 20, int hpCutoff = 20)
         {
             _sampleRate = sampleRate;
             _crossFadeSamples = (sampleRate * crossFadeMs) / 1000;
             _hpFilter = new HighPassFilter(sampleRate, hpCutoff);
-            _useNative = useNative && NativeAudio.IsAvailable;
-            _hpAlpha = _useNative ? NativeAudio.HighPassAlpha(sampleRate, hpCutoff) : 0f;
 
             // Preallocate the tail buffer used for crossfade
             _prevChunkTail = ArrayPool<float>.Shared.Rent(_crossFadeSamples);
             _prevTailLen = 0;
         }
-
-        /// <summary>Whether the native implementation is currently in use (diagnostics only).</summary>
-        public bool IsNative => _useNative;
 
         /// <summary>
         /// Process one audio chunk.
@@ -50,10 +42,7 @@ namespace SolTTS.Core.Core
             lock (_lock)
             {
                 // 1. Apply high-pass filtering (in place)
-                if (_useNative)
-                    NativeAudio.HighPassProcess(input.AsSpan(0, length), _hpAlpha, _hpState);
-                else
-                    _hpFilter.Process(input.AsSpan(0, length));
+                _hpFilter.Process(input.AsSpan(0, length));
 
                 // 2. Crossfade processing
                 int effectiveLen = length;
@@ -61,18 +50,10 @@ namespace SolTTS.Core.Core
                 // Blend with the previous chunk's tail
                 if (_prevTailLen > 0 && effectiveLen > _crossFadeSamples)
                 {
-                    if (_useNative)
+                    for (int i = 0; i < _crossFadeSamples; i++)
                     {
-                        NativeAudio.CrossFade(input.AsSpan(0, _crossFadeSamples),
-                            _prevChunkTail!.AsSpan(0, _crossFadeSamples), _crossFadeSamples);
-                    }
-                    else
-                    {
-                        for (int i = 0; i < _crossFadeSamples; i++)
-                        {
-                            float alpha = (float)i / _crossFadeSamples;
-                            input[i] = _prevChunkTail![i] * (1f - alpha) + input[i] * alpha;
-                        }
+                        float alpha = (float)i / _crossFadeSamples;
+                        input[i] = _prevChunkTail![i] * (1f - alpha) + input[i] * alpha;
                     }
                 }
 
@@ -89,17 +70,10 @@ namespace SolTTS.Core.Core
                     if (isFinal && effectiveLen > _crossFadeSamples)
                     {
                         int start = effectiveLen - _crossFadeSamples;
-                        if (_useNative)
+                        for (int i = 0; i < _crossFadeSamples; i++)
                         {
-                            NativeAudio.FadeOut(input.AsSpan(), start, _crossFadeSamples, _crossFadeSamples);
-                        }
-                        else
-                        {
-                            for (int i = 0; i < _crossFadeSamples; i++)
-                            {
-                                float fadeOut = 1f - (float)i / _crossFadeSamples;
-                                input[start + i] *= fadeOut;
-                            }
+                            float fadeOut = 1f - (float)i / _crossFadeSamples;
+                            input[start + i] *= fadeOut;
                         }
                     }
                     _prevTailLen = 0;
@@ -109,16 +83,9 @@ namespace SolTTS.Core.Core
                 byte[] pcmBuf = ArrayPool<byte>.Shared.Rent(effectiveLen * 2);
                 var pcmShorts = MemoryMarshal.Cast<byte, short>(pcmBuf.AsSpan(0, effectiveLen * 2));
 
-                if (_useNative)
+                for (int i = 0; i < effectiveLen; i++)
                 {
-                    NativeAudio.FloatToPcm16(input.AsSpan(0, effectiveLen), pcmShorts);
-                }
-                else
-                {
-                    for (int i = 0; i < effectiveLen; i++)
-                    {
-                        pcmShorts[i] = (short)(Math.Clamp(input[i], -1f, 1f) * 32767);
-                    }
+                    pcmShorts[i] = (short)(Math.Clamp(input[i], -1f, 1f) * 32767);
                 }
 
                 return (pcmBuf, effectiveLen * 2);
@@ -130,11 +97,6 @@ namespace SolTTS.Core.Core
             lock (_lock)
             {
                 _prevTailLen = 0;
-                if (_useNative)
-                {
-                    _hpState[0] = 0f;
-                    _hpState[1] = 0f;
-                }
             }
         }
 

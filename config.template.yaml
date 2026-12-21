@@ -127,11 +127,6 @@ VocoderRetriggerFactor: 4.0
 WasapiExclusiveMode: false
 # Playback audio ring buffer size (bytes)
 LockFreeBufferSize: 2097152
-# UseNativeAudio: use native/sol_audio (Rust) real-time audio primitives:
-# SPSC ring buffer, first-order high-pass, crossfade, float->PCM16. Measured with 1ms blocks, p99 drops from 27us to 4us,
-# ring buffer write/read pair from 0.92us to 0.05us, with zero managed allocations. Falls back to the managed implementation
-# when the DLL is missing. Does not change inference results or audio content. Build native/sol_audio first (see its README). Default false.
-UseNativeAudio: false
 
 # Debug mode: detailed engine logs on the console when enabled
 DebugMode: false
