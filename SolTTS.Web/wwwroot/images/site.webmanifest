@@ -1,0 +1,13 @@
+{
+  "name": "SolTTS Control Center",
+  "short_name": "SolTTS",
+  "description": "Self-hosted text-to-speech engine with voice cloning, streaming, and emotion guidance",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#10151e",
+  "theme_color": "#161616",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

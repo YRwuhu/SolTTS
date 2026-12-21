@@ -1,8 +1,36 @@
 # SolTTS
 
+<p align="center">
+  <img src="images/banner.png" alt="SolTTS" width="640">
+</p>
+
 English | [简体中文](README_zh.md)
 
 SolTTS is a self-hosted text-to-speech engine built on ONNX Runtime and .NET 10. It runs converted GPT-SoVITS v2ProPlus ONNX models natively with no Python runtime dependency, and ships with a WebUI, HTTP API, CLI, and embeddable C# SDK.
+
+## Interface
+
+<p align="center">
+  <img src="images/webui_dark_theme.png" alt="SolTTS WebUI — Dashboard (dark)" width="720">
+</p>
+
+<p align="center">
+  <img src="images/synthesis_lab_dark_theme.png" alt="SolTTS WebUI — Synthesis Lab" width="720">
+</p>
+
+<table>
+  <tr>
+    <td><img src="images/webui_light_theme.png" alt="Light theme dashboard" width="360"></td>
+    <td><img src="images/voice_manager_dark_theme.png" alt="Voice Library" width="360"></td>
+  </tr>
+  <tr>
+    <td><img src="images/control_center_dark_theme.png" alt="Control Center" width="360"></td>
+    <td><img src="images/model_converter_dark_theme.png" alt="Model Converter" width="360"></td>
+  </tr>
+</table>
+
+The WebUI ships with the SolTTS app icon (favicon, PWA manifest, and Windows
+executable icon), a dark/light theme, and English/Chinese language switching.
 
 ## Capabilities
 

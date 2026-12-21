@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>sol-server</AssemblyName>
+    <ApplicationIcon>..\images\soltts.ico</ApplicationIcon>
     <AssemblyVersion>1.4.0</AssemblyVersion>
     <Version>1.4.0</Version>
     <!-- Suppress false-positive warnings for Windows-only APIs when publishing cross-platform (Linux/macOS). -->

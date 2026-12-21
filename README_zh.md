@@ -1,8 +1,35 @@
 # SolTTS
 
+<p align="center">
+  <img src="images/banner.png" alt="SolTTS" width="640">
+</p>
+
 [English](README.md) | 简体中文
 
 SolTTS 是一个基于 ONNX Runtime 和 .NET 10 的本地语音合成（TTS）引擎，运行转换后的 GPT-SoVITS v2ProPlus ONNX 模型，推理阶段不依赖 Python 环境。项目提供 WebUI、HTTP API、命令行工具和可嵌入的 C# SDK。
+
+## 界面展示
+
+<p align="center">
+  <img src="images/webui_dark_theme.png" alt="SolTTS WebUI 仪表盘（深色）" width="720">
+</p>
+
+<p align="center">
+  <img src="images/synthesis_lab_dark_theme.png" alt="SolTTS WebUI 合成实验室" width="720">
+</p>
+
+<table>
+  <tr>
+    <td><img src="images/webui_light_theme.png" alt="浅色主题仪表盘" width="360"></td>
+    <td><img src="images/voice_manager_dark_theme.png" alt="音色库" width="360"></td>
+  </tr>
+  <tr>
+    <td><img src="images/control_center_dark_theme.png" alt="控制中心" width="360"></td>
+    <td><img src="images/model_converter_dark_theme.png" alt="模型转换" width="360"></td>
+  </tr>
+</table>
+
+WebUI 内置 SolTTS 应用图标（favicon、PWA manifest 与 Windows 可执行文件图标）、深浅色主题以及中英文切换。
 
 ## 功能特性
 

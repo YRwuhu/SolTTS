@@ -85,4 +85,15 @@ app.MapOpenApi();
 app.MapScalarApiReference(); // Mapping Scalar at /scalar
 app.MapControllers();
 
+app.Lifetime.ApplicationStarted.Register(() =>
+{
+    var addresses = app.Urls.Count > 0 ? string.Join(", ", app.Urls) : "http://localhost:5000";
+    Console.WriteLine();
+    Console.WriteLine($"  SolTTS v{typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.4.0"} is ready");
+    Console.WriteLine($"  WebUI:    {addresses}/");
+    Console.WriteLine($"  API docs: {addresses}/scalar");
+    Console.WriteLine("  Press Ctrl+C to stop.");
+    Console.WriteLine();
+});
+
 app.Run();

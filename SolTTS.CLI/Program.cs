@@ -855,10 +855,16 @@ namespace SolTTS.CLI
 
         static void PrintBanner()
         {
+            var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.4.0";
+            Console.ForegroundColor = ConsoleColor.Blue;
+            Console.WriteLine(" ____        _     _____ _____ ____ ");
+            Console.WriteLine("/ ___|  ___ | |   |_   _|_   _/ ___|");
+            Console.WriteLine("\\___ \\ / _ \\| |     | |   | | \\___ \\");
+            Console.WriteLine(" ___) | (_) | |     | |   | |  ___) ");
+            Console.WriteLine("|____/ \\___/|_|     |_|   |_| |____/");
             Console.ForegroundColor = ConsoleColor.Cyan;
-            Console.WriteLine("========================================");
-            Console.WriteLine("       SolTTS CLI Tool v1.0.0           ");
-            Console.WriteLine("========================================");
+            Console.WriteLine($"  Local Voice. Your Expression.  v{version}");
+            Console.WriteLine("  ----------------------------------------");
             Console.ResetColor();
         }
 
