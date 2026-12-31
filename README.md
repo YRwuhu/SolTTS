@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="images/banner.png" alt="SolTTS – Local Voice. Your Expression." width="720">
+  <img src="images/banner_wide.png" alt="SolTTS – Local Voice. Your Expression." width="860">
 </p>
 
 <p align="center">
