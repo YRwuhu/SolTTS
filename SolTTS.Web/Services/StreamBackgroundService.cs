@@ -22,10 +22,22 @@ namespace SolTTS.Web.Services
                 try
                 {
                     await Task.Delay(1000, stoppingToken);
-
-                    _sessionManager.CleanupOldSessions(TimeSpan.FromMinutes(5));
+                    TimeSpan ttl;
+                    try
+                    {
+                        ttl = TimeSpan.FromSeconds(Math.Max(1, _sdk.Config.StreamSessionTtlSeconds));
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        break;
+                    }
+                    _sessionManager.CleanupOldSessions(ttl);
                 }
                 catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
                 {
                     break;
                 }

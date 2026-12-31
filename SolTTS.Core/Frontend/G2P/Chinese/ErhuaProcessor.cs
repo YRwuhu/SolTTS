@@ -4,8 +4,8 @@ using System.Collections.Generic;
 namespace SolTTS.Core.Frontend.G2P.Chinese
 {
     /// <summary>
-    /// Erhua (r-coloring) processor.
-    /// Ported from Genie-TTS Erhua.py.
+    /// 儿化音处理器。
+    /// 移植自 Genie-TTS 的 Erhua.py。
     /// </summary>
     public class ErhuaProcessor
     {
@@ -29,32 +29,32 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
             string word,
             string pos)
         {
-            // 1. Fix er1 to er2 (when '儿' is word-final and pronounced er1)
+            // 1. 修正 er1 发音为 er2 (当'儿'在词尾且发音为er1时)
             if (finals.Count > 0 && word.Length == finals.Count && word[^1] == '儿' && finals[^1] == "er1")
             {
                 finals[^1] = "er2";
             }
 
-            // 2. Check whether erhua processing should be skipped
+            // 2. 检查是否跳过儿化处理
             if (!MustErhua.Contains(word) && (NotErhua.Contains(word) || pos == "a" || pos == "j" || pos == "nr"))
             {
                 return (initials, finals);
             }
 
-            // 3. Length validation
+            // 3. 长度校验
             if (finals.Count != word.Length)
             {
                 return (initials, finals);
             }
 
-            // 4. Apply the erhua merge logic
+            // 4. 执行儿化合并逻辑
             var newInitials = new List<string>();
             var newFinals = new List<string>();
 
             for (int i = 0; i < finals.Count; i++)
             {
                 string phn = finals[i];
-                // Whether to merge the erhua sound
+                // 判断是否合并儿化音
                 if (i == finals.Count - 1 &&
                     word[i] == '儿' &&
                     (phn == "er2" || phn == "er5") &&
@@ -62,7 +62,7 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
                     !NotErhua.Contains(word[^2..]) &&
                     newFinals.Count > 0)
                 {
-                    // Give 'er' the tone of the preceding character
+                    // 将 'er' 加上前一个字的声调
                     char tone = newFinals[^1][^1];
                     phn = "er" + (char.IsDigit(tone) ? tone : '5');
                 }

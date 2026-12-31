@@ -1,6 +1,7 @@
-using SolTTS.Core.Core;
 using SolTTS.Core.Config;
+using SolTTS.Core.Core;
 using SolTTS.Web;
+using SolTTS.Web.Middleware;
 using SolTTS.Web.Services;
 using Scalar.AspNetCore;
 
@@ -23,7 +24,7 @@ for (int i = 0; i < args.Length; i++)
             value = parts[1];
         }
 
-        switch (flag.ToLower())
+        switch (flag.ToLowerInvariant())
         {
             case "-c":
             case "--config":
@@ -32,18 +33,31 @@ for (int i = 0; i < args.Length; i++)
                     if (i + 1 < args.Length && !args[i + 1].StartsWith("-")) value = args[++i];
                     else
                     {
-                        Console.WriteLine("Error: Missing value for config flag.");
+                        Console.Error.WriteLine("Error: Missing value for config flag.");
+                        Environment.ExitCode = 2;
                         return;
                     }
                 }
                 configPath = value;
                 break;
-                // Ignore other unknown arguments; they may be ASP.NET Core options (e.g., --urls, --environment)
+            // Other arguments may be ASP.NET Core options (e.g. --urls, --environment).
         }
     }
 }
 
-var config = configPath != null ? TTSConfig.LoadOrCreate(configPath) : TTSConfig.Load();
+TTSConfig config;
+try
+{
+    config = configPath != null ? TTSConfig.LoadOrCreate(configPath) : TTSConfig.Load();
+    config.ValidateOrThrow();
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine($"[SolTTS.Web] Failed to load configuration: {ex.Message}");
+    Environment.ExitCode = 1;
+    return;
+}
+
 Console.WriteLine($"[SolTTS.Web] Loading config from: {TTSConfig.LoadedPath}");
 
 // Add services to the container.
@@ -51,45 +65,40 @@ builder.Services.AddControllers()
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
-        options.JsonSerializerOptions.WriteIndented = true;
+        options.JsonSerializerOptions.WriteIndented = false;
     });
 
-// Register StreamSessionManager as Singleton
-builder.Services.AddSingleton<StreamSessionManager>();
-
-// Register SolTTS.Core SDK as Singleton
-builder.Services.AddSingleton<SolTtsSdk>(sp =>
-{
-    var sdk = new SolTtsSdk(config);
-    // Async initialization (runs in the background or is awaited by app startup logic)
-    // Note: In ASP.NET Core, heavy async initialization is typically done in a Startup Filter or HostedService
-    // For simplicity, we ensure initialization completes before the first request
-    return sdk;
-});
-
-// Use a HostedService for warm-up initialization
+builder.Services.AddSingleton<SolTtsSdk>(_ => new SolTtsSdk(config));
+builder.Services.AddSingleton<ApiKeyService>();
+builder.Services.AddSingleton<StreamSessionManager>(sp => new StreamSessionManager(sp.GetRequiredService<SolTtsSdk>()));
+builder.Services.AddSingleton<ConverterJobManager>();
+builder.Services.AddSingleton<FfmpegService>();
+builder.Services.AddSingleton<ShutdownState>();
 builder.Services.AddHostedService<TtsWarmupService>();
 builder.Services.AddHostedService<StreamBackgroundService>();
+// Registered last so its StopAsync runs first during shutdown.
+builder.Services.AddHostedService<GracefulShutdownService>();
 
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
-app.UseMiddleware<SolTTS.Web.Middleware.TtsExceptionMiddleware>();
+// Pipeline: exception mapping outermost, then security headers, auth/shutdown guard, static files and APIs.
+app.UseMiddleware<TtsExceptionMiddleware>();
+app.UseMiddleware<SecurityHeadersMiddleware>();
+app.UseMiddleware<ApiKeyMiddleware>();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
 app.MapOpenApi();
-app.MapScalarApiReference(); // Mapping Scalar at /scalar
+app.MapScalarApiReference();
 app.MapControllers();
 
 app.Lifetime.ApplicationStarted.Register(() =>
 {
     var addresses = app.Urls.Count > 0 ? string.Join(", ", app.Urls) : "http://localhost:5000";
     Console.WriteLine();
-    Console.WriteLine($"  SolTTS v{typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.4.0"} is ready");
+    Console.WriteLine($"  SolTTS v{typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.5.0"} is ready");
     Console.WriteLine($"  WebUI:    {addresses}/");
     Console.WriteLine($"  API docs: {addresses}/scalar");
     Console.WriteLine("  Press Ctrl+C to stop.");

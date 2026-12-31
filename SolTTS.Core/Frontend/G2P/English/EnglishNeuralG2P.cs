@@ -10,19 +10,19 @@ using NumSharp;
 namespace SolTTS.Core.Frontend.G2P.English
 {
     /// <summary>
-    /// Neural-network-based G2P converter for handling OOV (out-of-vocabulary) words.
-    /// Uses a GRU encoder-decoder architecture and loads pretrained weights from checkpoint20.npz.
+    /// 基于神经网络的 G2P 转换器，用于处理 OOV (未登录) 词汇。
+    /// 使用 GRU 编码器-解码器架构，从 checkpoint20.npz 加载预训练权重。
     /// </summary>
     public class EnglishNeuralG2P
     {
-        // Grapheme alphabet
+        // 字母表 (graphemes)
         private static readonly string[] Graphemes = {
             "<pad>", "<unk>", "</s>",
             "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
             "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"
         };
 
-        // Phoneme set
+        // 音素表 (phonemes)
         private static readonly string[] Phonemes = {
             "<pad>", "<unk>", "<s>", "</s>",
             "AA0", "AA1", "AA2", "AE0", "AE1", "AE2", "AH0", "AH1", "AH2", "AO0",
@@ -34,11 +34,11 @@ namespace SolTTS.Core.Frontend.G2P.English
             "JH", "K", "L", "M", "N", "NG",
             "OW0", "OW1", "OW2", "OY0", "OY1", "OY2",
             "P", "R", "S", "SH", "T", "TH",
-            "UH0", "UH1", "UH2", "UW", "UW0", "UW1", "UW2",
+            "UH0", "UH1", "UH2", "UW1", "UW0", "UW1", "UW2",
             "V", "W", "Y", "Z", "ZH"
         };
 
-        // Index mappings
+        // 索引映射
         private readonly Dictionary<char, int> _g2idx;
         private readonly Dictionary<int, string> _idx2p;
         private readonly int _unkIdx;
@@ -46,7 +46,7 @@ namespace SolTTS.Core.Frontend.G2P.English
         private readonly int _sosIdx;
         private readonly int _eosPhIdx;
 
-        // Model weights
+        // 模型权重
         private NDArray? _encEmb;
         private NDArray? _encWIh, _encWHh, _encBIh, _encBHh;
         private NDArray? _decEmb;
@@ -57,7 +57,7 @@ namespace SolTTS.Core.Frontend.G2P.English
 
         public EnglishNeuralG2P()
         {
-            // Build the grapheme-to-index mapping
+            // 构建字母到索引映射
             _g2idx = new Dictionary<char, int>();
             for (int i = 0; i < Graphemes.Length; i++)
             {
@@ -69,7 +69,7 @@ namespace SolTTS.Core.Frontend.G2P.English
             _unkIdx = Array.IndexOf(Graphemes, "<unk>");
             _eosIdx = Array.IndexOf(Graphemes, "</s>");
 
-            // Build the index-to-phoneme mapping
+            // 构建索引到音素映射
             _idx2p = new Dictionary<int, string>();
             for (int i = 0; i < Phonemes.Length; i++)
             {
@@ -80,8 +80,8 @@ namespace SolTTS.Core.Frontend.G2P.English
         }
 
         /// <summary>
-        /// Load model weights from an NPZ file.
-        /// Parses NPZ manually (a ZIP containing NPY files).
+        /// 从 NPZ 文件加载模型权重。
+        /// 手动解析 NPZ (ZIP with NPY files)
         /// </summary>
         public void LoadModel(string npzPath)
         {
@@ -188,7 +188,7 @@ namespace SolTTS.Core.Frontend.G2P.English
         }
 
         /// <summary>
-        /// Predict the phoneme sequence for a word.
+        /// 预测单词的音素序列。
         /// </summary>
         public List<string> Predict(string word)
         {
@@ -197,10 +197,10 @@ namespace SolTTS.Core.Frontend.G2P.English
 
             try
             {
-                // 1. Encode the input
+                // 1. 编码输入
                 var enc = Encode(word);
 
-                // 2. Run the GRU encoder
+                // 2. 运行 GRU 编码器
                 int hiddenSize = _encWHh!.shape[1];
                 var h = np.zeros(1, hiddenSize);
 
@@ -210,7 +210,7 @@ namespace SolTTS.Core.Frontend.G2P.English
                     h = GRUCell(xt, h, _encWIh!, _encWHh!, _encBIh!, _encBHh!);
                 }
 
-                // 3. Decode
+                // 3. 解码
                 var preds = new List<int>();
 
                 // dec = dec_emb[sos_idx]
@@ -226,7 +226,7 @@ namespace SolTTS.Core.Frontend.G2P.English
                 {
                     h = GRUCell(dec, h, _decWIh!, _decWHh!, _decBIh!, _decBHh!);
 
-                    // Linear layer
+                    // 线性层
                     var logits = np.matmul(h, _fcW!.T) + _fcB!;
 
                     // Argmax
@@ -245,13 +245,20 @@ namespace SolTTS.Core.Frontend.G2P.English
                     if (predIdx == _eosPhIdx) break;
                     preds.Add(predIdx);
 
-                    // Input for the next step
+                    // 下一步输入
                     Array.Copy(decEmbData, predIdx * embDim, startEmb, 0, embDim);
                     dec = np.array(startEmb).reshape(1, embDim);
                 }
 
-                // 4. Convert to phonemes
-                return preds.Select(idx => _idx2p.GetValueOrDefault(idx, "<unk>")).ToList();
+                // 4. 转换为音素，过滤特殊控制符号并规范化
+                var result = new List<string>(preds.Count);
+                foreach (int idx in preds)
+                {
+                    if (!_idx2p.TryGetValue(idx, out var ph)) continue;
+                    if (IsSpecialToken(ph)) continue;
+                    result.Add(ph == "UW" ? "UW1" : ph);
+                }
+                return result;
             }
             catch (Exception ex)
             {
@@ -260,21 +267,24 @@ namespace SolTTS.Core.Frontend.G2P.English
             }
         }
 
+        private static bool IsSpecialToken(string phoneme) =>
+            phoneme == "<pad>" || phoneme == "<unk>" || phoneme == "<s>" || phoneme == "</s>";
+
         /// <summary>
-        /// Encode a word as an embedding sequence.
+        /// 将单词编码为嵌入序列。
         /// </summary>
         private NDArray Encode(string word)
         {
-            var chars = word.ToLower().ToCharArray().ToList();
-            var indices = new List<int>();
+            var indices = new List<int>(word.Length + 1);
 
-            foreach (var c in chars)
+            foreach (char c in word.ToLowerInvariant())
             {
+                if (c == '\'' || c == '‘' || c == '’') continue;
                 indices.Add(_g2idx.GetValueOrDefault(c, _unkIdx));
             }
-            indices.Add(_eosIdx);  // Append </s>
+            indices.Add(_eosIdx);  // 添加 </s>
 
-            // Look up embeddings
+            // 查找嵌入
             int seqLen = indices.Count;
             int embDim = _encEmb!.shape[1];
 
@@ -292,7 +302,7 @@ namespace SolTTS.Core.Frontend.G2P.English
         }
 
         /// <summary>
-        /// GRU cell forward pass.
+        /// GRU Cell 前向传播。
         /// </summary>
         private NDArray GRUCell(NDArray x, NDArray h, NDArray wIh, NDArray wHh, NDArray bIh, NDArray bHh)
         {

@@ -54,6 +54,9 @@ if (Test-Path "tools/converter") {
     if (Test-Path "tools/converter/runtime") {
         Copy-Item -Path "tools/converter/runtime" -Destination $toolsDst -Recurse -Force
     }
+    if (Test-Path "SolTTS.Core/third_party/README.md") {
+        Copy-Item -Path "SolTTS.Core/third_party/README.md" -Destination (Join-Path $toolsDst "GGML_README.md") -Force
+    }
 }
 
 Write-Host "`n✅ Publish complete! All files are in: $(Resolve-Path $PublishDir)" -ForegroundColor Green

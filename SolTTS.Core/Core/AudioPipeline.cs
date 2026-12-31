@@ -6,8 +6,7 @@ using SolTTS.Core.Utils;
 namespace SolTTS.Core.Core
 {
     /// <summary>
-    /// Audio post-processing pipeline.
-    /// Combines crossfade, high-pass filtering and PCM conversion for zero-GC operation.
+    /// Audio post-processing pipeline: high-pass filtering, crossfade boundary smoothing and PCM16 conversion.
     /// </summary>
     public class AudioPipeline : IDisposable
     {
@@ -15,6 +14,7 @@ namespace SolTTS.Core.Core
         private readonly int _crossFadeSamples;
         private readonly HighPassFilter _hpFilter;
 
+        // Withheld tail from the last processed chunk (up to _crossFadeSamples).
         private float[]? _prevChunkTail;
         private int _prevTailLen;
 
@@ -22,90 +22,144 @@ namespace SolTTS.Core.Core
 
         public AudioPipeline(int sampleRate = 32000, int crossFadeMs = 20, int hpCutoff = 20)
         {
+            if (sampleRate <= 0) throw new ArgumentOutOfRangeException(nameof(sampleRate));
             _sampleRate = sampleRate;
-            _crossFadeSamples = (sampleRate * crossFadeMs) / 1000;
+            _crossFadeSamples = Math.Max(0, (sampleRate * crossFadeMs) / 1000);
             _hpFilter = new HighPassFilter(sampleRate, hpCutoff);
 
-            // Preallocate the tail buffer used for crossfade
-            _prevChunkTail = ArrayPool<float>.Shared.Rent(_crossFadeSamples);
+            _prevChunkTail = ArrayPool<float>.Shared.Rent(Math.Max(1, _crossFadeSamples));
             _prevTailLen = 0;
         }
 
         /// <summary>
         /// Process one audio chunk.
+        /// Every input sample is preserved exactly once in the output stream (except for the intended
+        /// fade-in/fade-out windows): the tail withheld from one chunk is emitted together with the next.
         /// </summary>
         /// <param name="input">Input audio (float[])</param>
+        /// <param name="length">Number of valid samples in input</param>
         /// <param name="isFinal">Whether this is the last chunk</param>
         /// <returns>Rented byte[] buffer (PCM16). The caller must return it to ArrayPool.</returns>
         public (byte[] pcmBuffer, int pcmLength) ProcessChunk(float[] input, int length, bool isFinal)
         {
             lock (_lock)
             {
-                // 1. Apply high-pass filtering (in place)
-                _hpFilter.Process(input.AsSpan(0, length));
+                if (length < 0) length = 0;
+                if (length > input.Length) length = input.Length;
 
-                // 2. Crossfade processing
-                int effectiveLen = length;
+                // 1. Apply high-pass filtering (in place) on the new samples.
+                if (length > 0)
+                    _hpFilter.Process(input.AsSpan(0, length));
 
-                // Blend with the previous chunk's tail
-                if (_prevTailLen > 0 && effectiveLen > _crossFadeSamples)
+                // 2. Assemble the stream: withheld tail + new input.
+                int tailLen = _prevTailLen;
+                int totalLen = tailLen + length;
+                float[]? combined = null;
+                float[] work;
+                try
                 {
-                    for (int i = 0; i < _crossFadeSamples; i++)
+                    if (tailLen == 0)
                     {
-                        float alpha = (float)i / _crossFadeSamples;
-                        input[i] = _prevChunkTail![i] * (1f - alpha) + input[i] * alpha;
+                        work = input;
                     }
-                }
-
-                // Save the current chunk's tail for the next crossfade
-                if (!isFinal && effectiveLen > _crossFadeSamples)
-                {
-                    Array.Copy(input, effectiveLen - _crossFadeSamples, _prevChunkTail!, 0, _crossFadeSamples);
-                    _prevTailLen = _crossFadeSamples;
-                    effectiveLen -= _crossFadeSamples; // Hide the tail; play it with the next chunk
-                }
-                else
-                {
-                    // Last chunk: apply fade-out and reset
-                    if (isFinal && effectiveLen > _crossFadeSamples)
+                    else
                     {
-                        int start = effectiveLen - _crossFadeSamples;
-                        for (int i = 0; i < _crossFadeSamples; i++)
+                        combined = ArrayPool<float>.Shared.Rent(Math.Max(1, totalLen));
+                        Array.Copy(_prevChunkTail!, 0, combined, 0, tailLen);
+                        if (length > 0)
+                            Array.Copy(input, 0, combined, tailLen, length);
+                        work = combined;
+                    }
+
+                    // 3. Smooth the boundary between the old tail and the new input (if both exist).
+                    if (tailLen > 0 && length > 0 && _crossFadeSamples > 0)
+                    {
+                        int w = Math.Min(_crossFadeSamples, Math.Min(tailLen, length));
+                        if (w > 0)
                         {
-                            float fadeOut = 1f - (float)i / _crossFadeSamples;
-                            input[start + i] *= fadeOut;
+                            // Fade out the last w tail samples and fade in the first w input samples.
+                            int tailStart = tailLen - w;
+                            for (int i = 0; i < w; i++)
+                            {
+                                float t = (i + 1f) / (w + 1f);
+                                work[tailStart + i] *= (1f - t);
+                                work[tailLen + i] *= t;
+                            }
                         }
                     }
-                    _prevTailLen = 0;
+
+                    int emitLen;
+                    int newTailLen;
+                    if (isFinal)
+                    {
+                        emitLen = totalLen;
+                        newTailLen = 0;
+                        // Fade out the final chunk end.
+                        if (_crossFadeSamples > 0 && emitLen > 0)
+                        {
+                            int fade = Math.Min(_crossFadeSamples, emitLen);
+                            int start = emitLen - fade;
+                            for (int i = 0; i < fade; i++)
+                            {
+                                float gain = 1f - (i + 1f) / (fade + 1f);
+                                work[start + i] *= gain;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        newTailLen = Math.Min(_crossFadeSamples, totalLen);
+                        emitLen = totalLen - newTailLen;
+                    }
+
+                    // 4. Save the new tail (before conversion; work may alias input/combined).
+                    if (newTailLen > 0)
+                    {
+                        if (_prevChunkTail!.Length < newTailLen)
+                            Array.Resize(ref _prevChunkTail, newTailLen);
+                        Array.Copy(work, emitLen, _prevChunkTail, 0, newTailLen);
+                    }
+                    _prevTailLen = newTailLen;
+
+                    // 5. Convert emitted samples to PCM16.
+                    byte[] pcmBuf = ArrayPool<byte>.Shared.Rent(Math.Max(1, emitLen * 2));
+                    if (emitLen > 0)
+                    {
+                        var pcmShorts = MemoryMarshal.Cast<byte, short>(pcmBuf.AsSpan(0, emitLen * 2));
+                        for (int i = 0; i < emitLen; i++)
+                        {
+                            pcmShorts[i] = (short)(Math.Clamp(work[i], -1f, 1f) * 32767);
+                        }
+                    }
+                    return (pcmBuf, emitLen * 2);
                 }
-
-                // 3. Convert to PCM16
-                byte[] pcmBuf = ArrayPool<byte>.Shared.Rent(effectiveLen * 2);
-                var pcmShorts = MemoryMarshal.Cast<byte, short>(pcmBuf.AsSpan(0, effectiveLen * 2));
-
-                for (int i = 0; i < effectiveLen; i++)
+                finally
                 {
-                    pcmShorts[i] = (short)(Math.Clamp(input[i], -1f, 1f) * 32767);
+                    if (combined != null)
+                        ArrayPool<float>.Shared.Return(combined);
                 }
-
-                return (pcmBuf, effectiveLen * 2);
             }
         }
 
+        /// <summary>Clear all internal filter and crossfade state.</summary>
         public void Reset()
         {
             lock (_lock)
             {
                 _prevTailLen = 0;
+                _hpFilter.Reset();
             }
         }
 
         public void Dispose()
         {
-            if (_prevChunkTail != null)
+            lock (_lock)
             {
-                ArrayPool<float>.Shared.Return(_prevChunkTail);
-                _prevChunkTail = null;
+                if (_prevChunkTail != null)
+                {
+                    ArrayPool<float>.Shared.Return(_prevChunkTail);
+                    _prevChunkTail = null;
+                }
             }
         }
     }

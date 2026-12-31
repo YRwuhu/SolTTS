@@ -6,23 +6,48 @@ using JiebaNet.Segmenter.PosSeg;
 namespace SolTTS.Core.Utils
 {
     /// <summary>
-    /// Segmenter based on jieba.NET, with part-of-speech tagging (POS tagging).
+    /// 基于 jieba.NET 的分词器，支持词性标注（POS Billing）。
     /// </summary>
     public class JiebaSegmenter
     {
+        private static readonly object _initLock = new();
         private readonly PosSegmenter _posSeg;
+        private readonly JiebaNet.Segmenter.JiebaSegmenter _wordSeg;
 
         public JiebaSegmenter(string dictDir)
         {
-            if (!string.IsNullOrEmpty(dictDir))
+            lock (_initLock)
             {
-                ConfigManager.ConfigFileBaseDir = dictDir;
+                if (!string.IsNullOrEmpty(dictDir))
+                {
+                    ConfigManager.ConfigFileBaseDir = dictDir;
+                }
+                _posSeg = new PosSegmenter();
+                _wordSeg = new JiebaNet.Segmenter.JiebaSegmenter();
+                // Force JiebaNet's process-wide static singletons to finish loading
+                // while holding the lock so concurrent constructions with different
+                // dictDir paths cannot interleave ConfigFileBaseDir mid-load.
+                _ = WordDictionary.Instance;
+                _ = JiebaNet.Segmenter.PosSeg.Viterbi.Instance;
             }
-            _posSeg = new PosSegmenter();
         }
 
         /// <summary>
-        /// Segment text and return words with their part-of-speech tags.
+        /// 线程安全地向 Jieba 词典注册自定义词组，确保分词时保留为单个词元。
+        /// </summary>
+        public void AddWord(string word, int freq = 0, string? tag = null)
+        {
+            if (string.IsNullOrWhiteSpace(word))
+                return;
+
+            lock (_initLock)
+            {
+                _wordSeg.AddWord(word, freq, tag);
+            }
+        }
+
+        /// <summary>
+        /// 对文本进行分词并返回词语及其词性。
         /// </summary>
         public List<(string word, string pos)> Cut(string text)
         {
@@ -34,7 +59,7 @@ namespace SolTTS.Core.Utils
         }
 
         /// <summary>
-        /// Also supports search-mode segmentation (used for subword checks in the PreMerge logic).
+        /// 甚至可以支持搜索模式的分词（用于 PreMerge 逻辑中的子词判断）。
         /// </summary>
         public List<string> CutForSearch(string text)
         {

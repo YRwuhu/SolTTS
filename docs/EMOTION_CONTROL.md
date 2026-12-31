@@ -196,7 +196,7 @@ python tools/emotion/extract_tau.py \
 ## Verification & Testing
 
 ```bash
-# Unit tests: catalog, aliases, blend parsing, vector loading, legacy V2 config compatibility
+# Unit tests: catalog, aliases, blend parsing, vector loading, config round-trip
 dotnet test SolTTS.Tests --filter "EmotionDirection|EmotionAlphaMultiplier"
 
 # Fixed Chinese, English and Japanese suite; all 18 directional labels against calm, repeated α grid
@@ -236,7 +236,7 @@ Verified runtime invariants:
 | `tools/emotion/` | Extraction (`extract_tau_atri.py`, `extract_tau.py`), decorrelation (`decorrelate_tau.py`), installation, and verification scripts |
 | `tools/emotion_annotation/` | Resumable batch annotation pipeline for 19-label corpora |
 | `SolTTS.Tests/EmotionDirectionTests.cs` | Unit tests for catalog, loading, blending, and α=0 invariants |
-| `SolTTS.Tests/EmotionAlphaMultiplierTests.cs` | Per-label strength defaults and legacy V2 config compatibility |
+| `SolTTS.Tests/EmotionAlphaMultiplierTests.cs` | Per-label strength defaults and config round-trip |
 
 ## ATRI 19-Label Evaluation (2026-12-05)
 

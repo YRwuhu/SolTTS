@@ -6,12 +6,13 @@
 #
 # Usage:
 #   ./pack-mac-dmg.sh [VERSION] [OUTPUT_DIR]
-#   Defaults: VERSION=v1.2.2, OUTPUT_DIR=releases
+#   Defaults: VERSION=v$(cat VERSION), OUTPUT_DIR=releases
 # ==========================================
 
 set -e
 
-VERSION="${1:-v1.2.2}"
+VERSION="${1:-v$(tr -d '[:space:]' < VERSION 2>/dev/null || echo 1.5.0)}"
+
 OUTPUT_DIR="${2:-releases}"
 APP_NAME="SolTTS"
 BUNDLE_ID="com.soltts.app"

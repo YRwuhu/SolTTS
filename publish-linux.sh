@@ -34,8 +34,11 @@ fi
 if [ -d "tools" ]; then
     echo "📦 Copying tools directory..."
     mkdir -p "$PublishDir/tools/converter"
-    cp -r tools/converter/v1_converter.py "$PublishDir/tools/converter/v1_converter.py"
+    cp tools/converter/*.py "$PublishDir/tools/converter/"
     cp -r tools/converter/templates "$PublishDir/tools/converter/templates"
+    if [ -f "SolTTS.Core/third_party/README.md" ]; then
+        cp "SolTTS.Core/third_party/README.md" "$PublishDir/tools/converter/GGML_README.md"
+    fi
     # Remove the Windows-only Python runtime (to keep the Linux package small)
     if [ -d "$PublishDir/tools/converter/runtime" ]; then
         echo "🧹 Cleaning up the Windows Python runtime..."

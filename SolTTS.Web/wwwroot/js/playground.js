@@ -7,6 +7,9 @@ const Playground = {
     audioContext: null,
     pcmPlayer: null,
     emotionCatalog: [],
+    orderedEmotions: [],
+    emotionEnabled: false,
+    emotionLoadError: null,
     defaultEmotionAlpha: 0.3,
     emotionAlphaExplicit: false,
 
@@ -67,19 +70,19 @@ const Playground = {
         const select = document.getElementById('pg-avatar-select');
         const defaultId = App.getProp(App.state.config, 'defaultAvatarId');
         
-        select.innerHTML = App.state.avatars.map(a => {
+        App.setOptions(select, App.state.avatars.map(a => {
             const id = App.getProp(a, 'id');
             const name = App.getProp(a, 'name');
-            return `<option value="${id}"${id === defaultId ? ' selected' : ''}>${name || id} (${id})</option>`;
-        }).join('');
+            return { value: id, label: `${name || id} (${id})`, selected: id === defaultId };
+        }));
 
         const updateRefs = () => {
             const avatarId = select.value;
             const avatar = App.state.avatars.find(a => App.getProp(a, 'id') === avatarId);
             const refSelect = document.getElementById('pg-ref-id');
             const refs = App.getProp(avatar, 'references') || [];
-            refSelect.innerHTML = `<option value="">${t('Use default')}</option>` + 
-                refs.map(r => `<option value="${r.id}">${r.name || r.id}</option>`).join('');
+            App.setOptions(refSelect, [{ value: '', label: t('Use default') }].concat(
+                refs.map(r => ({ value: r.id, label: r.name || r.id }))));
 
         };
 
@@ -133,6 +136,66 @@ const Playground = {
         } catch { return fallback; }
     },
 
+    /** Render emotion option labels using the active UI language only. */
+    _renderEmotionOptions(previousValue) {
+        const select = document.getElementById('pg-emotion');
+        if (!select) return;
+        App.clear(select);
+
+        if (this.emotionLoadError) {
+            App.setOptions(select, [{ value: '', label: t('Failed to load emotions') }]);
+            select.disabled = true;
+            return;
+        }
+        if (!this.emotionEnabled) {
+            App.setOptions(select, [{ value: '', label: t('Emotion control is disabled') }]);
+            select.disabled = true;
+            return;
+        }
+        select.disabled = false;
+
+        const useChinese = (typeof I18N !== 'undefined' && I18N.lang === 'zh');
+        for (const e of this.orderedEmotions) {
+            const opt = document.createElement('option');
+            // The baseline is sent as an empty value, which the API treats as "no injection".
+            opt.value = e.isBaseline ? '' : e.id;
+            let label = useChinese
+                ? (e.zhName || e.enName)
+                : (e.enName || e.zhName);
+            if (!e.isBaseline && e.readiness === 'unavailable') {
+                label += t(' — unavailable');
+            }
+            opt.textContent = label;
+            opt.disabled = !e.usable;
+            opt.dataset.readiness = e.readiness;
+            opt.dataset.reason = e.reason || '';
+            select.appendChild(opt);
+        }
+
+        if (previousValue && Array.from(select.options).some(o => o.value === previousValue && !o.disabled)) {
+            select.value = previousValue;
+        } else {
+            select.value = '';
+        }
+    },
+
+    /** Re-render emotion labels after a UI language switch without refetching or resetting α. */
+    refreshEmotionOptions() {
+        const select = document.getElementById('pg-emotion');
+        const previousValue = select ? select.value : '';
+        this._renderEmotionOptions(previousValue);
+        if (this.emotionLoadError) {
+            this.showEmotionNote(t('Failed to load emotions: {message}', { message: this.emotionLoadError }));
+        } else if (!this.emotionEnabled) {
+            this.showEmotionNote(t('Emotion control is disabled in the configuration.'));
+        } else {
+            const unavailable = this.orderedEmotions.filter(e => !e.isBaseline && e.readiness === 'unavailable');
+            this.showEmotionNote(unavailable.length
+                ? t('{count} emotion(s) have no usable direction vector and are disabled.', { count: unavailable.length })
+                : '');
+        }
+    },
+
     /**
      * Build the emotion selector from /api/tts/emotions so the UI always reflects the vectors
      * that are actually loaded. Unusable labels stay visible but disabled, with the reason shown.
@@ -140,44 +203,25 @@ const Playground = {
     async loadEmotions() {
         const select = document.getElementById('pg-emotion');
         if (!select) return;
+        const previousValue = select.value;
         try {
             const resp = await fetch('/api/tts/emotions');
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
             const data = await resp.json();
             this.emotionCatalog = data.emotions || [];
             this.defaultEmotionAlpha = Number.isFinite(data.defaultAlpha) ? data.defaultAlpha : 0.3;
+            this.emotionEnabled = !!data.enabled;
+            this.emotionLoadError = null;
 
-            select.innerHTML = '';
-            if (!data.enabled) {
-                const opt = document.createElement('option');
-                opt.value = '';
-                opt.textContent = t('Emotion control is disabled');
-                select.appendChild(opt);
-                select.disabled = true;
+            const baseline = this.emotionCatalog.find(e => e.isBaseline);
+            this.orderedEmotions = [baseline, ...this.emotionCatalog.filter(e => !e.isBaseline)]
+                .filter(Boolean);
+
+            this._renderEmotionOptions(previousValue);
+            if (!this.emotionEnabled) {
                 this.showEmotionNote(t('Emotion control is disabled in the configuration.'));
                 return;
             }
-
-            const baseline = (data.emotions || []).find(e => e.isBaseline);
-            const ordered = [baseline, ...(data.emotions || []).filter(e => !e.isBaseline)]
-                .filter(Boolean);
-
-            for (const e of ordered) {
-                const opt = document.createElement('option');
-                // The baseline is sent as an empty value, which the API treats as "no injection".
-                opt.value = e.isBaseline ? '' : e.id;
-                let label = `${e.zhName} (${e.enName})`;
-                if (!e.isBaseline) {
-                    if (e.readiness === 'unavailable') label += t(' — unavailable');
-                    else if (e.readiness === 'experimental') label += t(' — experimental');
-                }
-                opt.textContent = label;
-                opt.disabled = !e.usable;
-                opt.dataset.readiness = e.readiness;
-                opt.dataset.reason = e.reason || '';
-                select.appendChild(opt);
-            }
-            select.value = '';
 
             const slider = document.getElementById('pg-emotion-alpha');
             if (slider) {
@@ -185,15 +229,20 @@ const Playground = {
                 document.getElementById('pg-emotion-alpha-val').textContent = parseFloat(slider.value).toFixed(2);
             }
 
-            const unavailable = ordered.filter(e => !e.isBaseline && e.readiness === 'unavailable');
+            const unavailable = this.orderedEmotions.filter(e => !e.isBaseline && e.readiness === 'unavailable');
             if (unavailable.length) {
                 this.showEmotionNote(
                     t('{count} emotion(s) have no usable direction vector and are disabled.',
                         { count: unavailable.length }));
+            } else {
+                this.showEmotionNote('');
             }
         } catch (err) {
-            select.innerHTML = `<option value="">${t('Failed to load emotions')}</option>`;
-            select.disabled = true;
+            this.emotionCatalog = [];
+            this.orderedEmotions = [];
+            this.emotionEnabled = false;
+            this.emotionLoadError = err.message;
+            this._renderEmotionOptions('');
             this.showEmotionNote(t('Failed to load emotions: {message}', { message: err.message }));
         }
     },
@@ -212,7 +261,7 @@ const Playground = {
         document.getElementById('pg-play-btn').disabled = true;
         document.getElementById('playing-status').style.display = 'block';
         document.getElementById('synth-perf-panel').style.display = 'none';
-        document.getElementById('pg-download-area').innerHTML = '';
+        App.clear(document.getElementById('pg-download-area'));
 
         const startTime = performance.now();
         try {
@@ -232,8 +281,8 @@ const Playground = {
 
             // Download link
             const ts = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
-            document.getElementById('pg-download-area').innerHTML =
-                `<a href="${url}" download="tts_${ts}.wav" class="download-link">💾 ${t('Download synthesized audio (WAV)')}</a>`;
+            document.getElementById('pg-download-area').appendChild(
+                App.el('a', { href: url, download: `tts_${ts}.wav`, class: 'download-link', text: `💾 ${t('Download synthesized audio (WAV)')}` }));
 
             App.showToast(t('Synthesis succeeded, playing audio'));
         } catch (e) { App.showToast(t('Synthesis error: {message}', { message: e.message }), 'error'); }
@@ -250,7 +299,7 @@ const Playground = {
         document.getElementById('pg-play-btn').disabled = true;
         document.getElementById('playing-status').style.display = 'block';
         document.getElementById('playing-status').textContent = t('Initializing streaming audio...');
-        document.getElementById('pg-download-area').innerHTML = '';
+        App.clear(document.getElementById('pg-download-area'));
         document.getElementById('synth-perf-panel').style.display = 'none';
 
         try {
@@ -377,8 +426,8 @@ const Playground = {
             const wavBlob = this.pcmToWav(allChunks, totalSamples, sampleRate);
             const wavUrl = URL.createObjectURL(wavBlob);
             const ts = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
-            document.getElementById('pg-download-area').innerHTML =
-                `<a href="${wavUrl}" download="tts_stream_${ts}.wav" class="download-link">💾 ${t('Download streamed audio (WAV, {duration}s)', { duration: audioDuration.toFixed(1) })}</a>`;
+            document.getElementById('pg-download-area').appendChild(
+                App.el('a', { href: wavUrl, download: `tts_stream_${ts}.wav`, class: 'download-link', text: `💾 ${t('Download streamed audio (WAV, {duration}s)', { duration: audioDuration.toFixed(1) })}` }));
 
             App.showToast(t('Streaming synthesis complete'));
         } catch (e) { App.showToast(t('Streaming error: {message}', { message: e.message }), 'error'); }
@@ -467,8 +516,10 @@ const Playground = {
         const stressRefId = document.getElementById('stress-ref-id')?.value || '';
         
         const resultsTable = document.getElementById('stress-results-body');
-        resultsTable.innerHTML = '';
-        document.getElementById('stress-stats').innerHTML = t('Initializing...');
+        App.clear(resultsTable);
+        const statsEl = document.getElementById('stress-stats');
+        App.clear(statsEl);
+        statsEl.textContent = t('Initializing...');
         document.getElementById('run-stress-btn').disabled = true;
         
         const tasks = [];
@@ -485,7 +536,15 @@ const Playground = {
 
             tasks.push(async (id) => {
                 const row = document.createElement('tr');
-                row.innerHTML = `<td data-label="${t('ID')}">#${id}</td><td data-label="${t('Voice')}">${avatarId}</td><td data-label="${t('Status')}" class="status-pending">${t('Running...')}</td><td data-label="${t('Latency')}">-</td><td data-label="${t('Duration')}">-</td><td data-label="${t('Download')}">-</td>`;
+                [t('ID'), t('Voice'), t('Status'), t('Latency'), t('Duration'), t('Download')].forEach((label, idx) => {
+                    let text = '-';
+                    if (idx === 0) text = `#${id}`;
+                    else if (idx === 1) text = avatarId;
+                    else if (idx === 2) text = t('Running...');
+                    const td = App.el('td', { 'data-label': label, text });
+                    if (idx === 2) td.className = 'status-pending';
+                    row.appendChild(td);
+                });
                 resultsTable.prepend(row);
                 
                 const body = { text, avatarId };
@@ -511,7 +570,8 @@ const Playground = {
                         // Download link
                         const blob = await resp.blob();
                         const url = URL.createObjectURL(blob);
-                        row.cells[5].innerHTML = `<a href="${url}" download="stress_${id}.wav" title="Download">💾</a>`;
+                        App.clear(row.cells[5]);
+                        row.cells[5].appendChild(App.el('a', { href: url, download: `stress_${id}.wav`, title: 'Download', text: '💾' }));
                     } else {
                         row.cells[2].textContent = t('Failed ({status})', { status: resp.status });
                         row.cells[2].className = 'status-fail';
@@ -551,11 +611,20 @@ const Playground = {
         const failed = completed - successful;
         const minStr = minLat < Infinity ? Math.round(minLat) : '-';
         const maxStr = maxLat > 0 ? Math.round(maxLat) : '-';
-        document.getElementById('stress-stats').innerHTML = 
-            `<span>${t('Progress: {done}/{total}', { done: completed, total })}</span> | ` +
-            `<span style="color:var(--online-color)">${t('Success: {count}', { count: successful })}</span>` +
-            (failed > 0 ? ` | <span style="color:#ef4444">${t('Failed: {count}', { count: failed })}</span>` : '') +
-            ` | ${t('Avg: {avg}ms | Min: {min}ms | Max: {max}ms', { avg: avgLat, min: minStr, max: maxStr })}` +
-            ` | ${t('QPS: {qps} | Total: {total}s', { qps, total: elapsed.toFixed(1) }).replace('{qps}', '<strong>' + qps + '</strong>')}`;
+        const statsEl = document.getElementById('stress-stats');
+        App.clear(statsEl);
+        statsEl.appendChild(App.el('span', { text: t('Progress: {done}/{total}', { done: completed, total }) }));
+        statsEl.appendChild(document.createTextNode(' | '));
+        statsEl.appendChild(App.el('span', { style: { color: 'var(--online-color)' }, text: t('Success: {count}', { count: successful }) }));
+        if (failed > 0) {
+            statsEl.appendChild(document.createTextNode(' | '));
+            statsEl.appendChild(App.el('span', { style: { color: '#ef4444' }, text: t('Failed: {count}', { count: failed }) }));
+        }
+        statsEl.appendChild(document.createTextNode(' | '));
+        statsEl.appendChild(App.el('span', { text: t('Avg: {avg}ms | Min: {min}ms | Max: {max}ms', { avg: avgLat, min: minStr, max: maxStr }) }));
+        statsEl.appendChild(document.createTextNode(' | '));
+        statsEl.appendChild(App.el('span', { text: t('QPS: {qps} | Total: {total}s', { qps, total: elapsed.toFixed(1) }) }));
+        statsEl.appendChild(document.createTextNode(' '));
+        statsEl.appendChild(App.el('strong', { text: qps }));
     }
 };

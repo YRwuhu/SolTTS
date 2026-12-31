@@ -6,8 +6,8 @@ using System.Text.Json;
 namespace SolTTS.Core.Frontend.G2P.Chinese
 {
     /// <summary>
-    /// Polyphone correction processor.
-    /// Loads the polyphonic.json dictionary for forced corrections.
+    /// 多音字修正处理器。
+    /// 加载 polyphonic.json 词典进行强制修正。
     /// </summary>
     public class CorrectPronunciation
     {
@@ -31,7 +31,7 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
         }
 
         /// <summary>
-        /// Correct the final list for the given word.
+        /// 修正给定词语的韵母列表。
         /// </summary>
         public List<string> Correct(string word, List<string> finals)
         {

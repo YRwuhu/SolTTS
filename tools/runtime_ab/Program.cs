@@ -2,7 +2,7 @@ using System.Diagnostics;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 
-// A/B the ONNX Runtime session options from the v2 plan's stage 1.
+// A/B ONNX Runtime session options from the V1 runtime tuning plan.
 //
 // A single pass over a 12 ms workload is dominated by scheduling and GC noise,
 // so each variant is interleaved across several rounds and the reported number

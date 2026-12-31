@@ -8,8 +8,8 @@ using System.Text.RegularExpressions;
 namespace SolTTS.Core.Frontend.G2P.English
 {
     /// <summary>
-    /// English POS tagger, ported from NLTK's Averaged Perceptron Tagger.
-    /// Resolves pronunciation ambiguity for homographs.
+    /// 英文词性标注器，移植自 NLTK 的 Averaged Perceptron Tagger。
+    /// 用于解决同形异义词 (Homographs) 的发音歧义。
     /// </summary>
     public class EnglishPosTagger
     {
@@ -96,14 +96,50 @@ namespace SolTTS.Core.Frontend.G2P.English
             return tags;
         }
 
+        private static readonly HashSet<string> StandalonePastMarkers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "yesterday", "ago", "previously", "before"
+        };
+
+        private static readonly HashSet<string> LastTimeNouns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "night", "week", "month", "year", "decade", "century",
+            "evening", "morning", "afternoon", "weekend", "time",
+            "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+            "january", "february", "march", "april", "may", "june",
+            "july", "august", "september", "october", "november", "december",
+            "spring", "summer", "autumn", "fall", "winter"
+        };
+
+        private static readonly HashSet<string> BareInfinitiveTriggers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "to",
+            "can", "could", "will", "would", "shall", "should", "may", "might", "must",
+            "can't", "couldn't", "won't", "wouldn't", "shan't", "shouldn't", "mightn't", "mustn't",
+            "do", "does", "did", "don't", "doesn't", "didn't"
+        };
+
         /// <summary>
-        /// Heuristically refine tagging results to correct common errors caused by model weights (e.g. read + yesterday).
+        /// 对标注结果进行启发式微调，修正模型权重导致的常见错误 (如 read + yesterday)。
         /// </summary>
         private void RefineTags(string[] tokens, string[] tags)
         {
-            // Simple heuristic: if a past-tense time adverb is present, change "read" tagged VBP (or VB) to VBD
-            string[] pastMarkers = { "yesterday", "ago", "last", "previously", "before" };
-            bool hasPastMarker = tokens.Any(t => pastMarkers.Any(pm => t.Contains(pm, StringComparison.OrdinalIgnoreCase)));
+            bool hasPastMarker = false;
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                if (StandalonePastMarkers.Contains(tokens[i]))
+                {
+                    hasPastMarker = true;
+                    break;
+                }
+                if (string.Equals(tokens[i], "last", StringComparison.OrdinalIgnoreCase) &&
+                    i + 1 < tokens.Length &&
+                    LastTimeNouns.Contains(tokens[i + 1]))
+                {
+                    hasPastMarker = true;
+                    break;
+                }
+            }
 
             if (hasPastMarker)
             {
@@ -111,8 +147,13 @@ namespace SolTTS.Core.Frontend.G2P.English
                 {
                     if (string.Equals(tokens[i], "read", StringComparison.OrdinalIgnoreCase))
                     {
-                        // If the model tagged it VBP (usually a weight bias caused by an I/You/We/They subject),
-                        // force it to VBD because a past-tense time adverb is present
+                        if (IsInfinitiveOrModalComplement(tokens, tags, i))
+                        {
+                            continue;
+                        }
+
+                        // 如果模型将其标为 VBP (一般由于主语是 I/You/We/They 导致权重偏见)，
+                        // 但由于有过去式状语，强制修正为 VBD
                         if (tags[i] == "VBP" || tags[i] == "VB")
                         {
                             tags[i] = "VBD";
@@ -120,6 +161,33 @@ namespace SolTTS.Core.Frontend.G2P.English
                     }
                 }
             }
+        }
+
+        private static bool IsInfinitiveOrModalComplement(string[] tokens, string[] tags, int index)
+        {
+            if (index <= 0) return false;
+
+            string prevToken = tokens[index - 1];
+            string prevTag = tags[index - 1];
+            if (prevTag == "TO" || prevTag == "MD" || BareInfinitiveTriggers.Contains(prevToken))
+            {
+                return true;
+            }
+
+            // Allow an intervening negation/adverb such as "did not read", "could never read", or "to quickly read".
+            if (index >= 2 && (string.Equals(prevToken, "not", StringComparison.OrdinalIgnoreCase) ||
+                               string.Equals(prevToken, "never", StringComparison.OrdinalIgnoreCase) ||
+                               prevTag == "RB"))
+            {
+                string prev2Token = tokens[index - 2];
+                string prev2Tag = tags[index - 2];
+                if (prev2Tag == "TO" || prev2Tag == "MD" || BareInfinitiveTriggers.Contains(prev2Token))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private string Normalize(string word)

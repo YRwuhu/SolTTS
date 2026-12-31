@@ -3,7 +3,7 @@
 All benchmarks in this document are medians measured on the following reference environment unless noted otherwise:
 
 - **CPU / GPU**: AMD Ryzen 5 5500 (6C/12T), AMD Radeon RX 5500 XT 4 GB (Vulkan 1.3)
-- **OS / Runtime**: Windows 10.0.26100, .NET 10, ONNX Runtime 1.30.0, `onnxruntime-ggml` 0.2.0
+- **OS / Runtime**: Windows 10.0.26100, .NET 10, ONNX Runtime 1.31.1, `onnxruntime-ggml` 0.2.0
 
 For detailed V1 semantic decoder profiling, kernel breakdowns, and GPU offload analysis, see [DECODER_BASELINE.md](DECODER_BASELINE.md) and [GPU_TRACK_PLAN.md](GPU_TRACK_PLAN.md).
 
@@ -76,6 +76,12 @@ These experiments were benchmarked and intentionally left disabled or unshipped:
 Single-sentence synthesis spends roughly 85% of its wall time in the autoregressive T2S decoder (~95 steps per sentence). On the shipped flat-KV graph, ORT profiling attributes **37.1%** of step time to `DynamicQuantizeMatMul` and **38.7%** to layout operators (`Transpose`, `Concat`, `Reshape`, `Unsqueeze`).
 
 After eliminating 48 per-layer KV layout chains via `fuse_kv_layout.py`, a CPU decode step runs within ~10% of single-core DRAM read bandwidth for the 72.5 MiB weight set (~7.4 ms floor at `kv=1`, plus up to ~6 ms of KV streaming at `kv=320`). Because each step consists of 97 small single-token matvecs and crosses a 48-tensor KV boundary, neither additional CPU threads nor naive GPU offload improves latency. Further substantial speedups require either device-resident KV caches (eliminating per-step host↔device transfers) or multi-token verification per forward pass — both are analyzed in [DECODER_BASELINE.md](DECODER_BASELINE.md) and [GPU_TRACK_PLAN.md](GPU_TRACK_PLAN.md).
+
+## ONNX Runtime 1.31.1 Upgrade (2026-12-31)
+
+- `Microsoft.ML.OnnxRuntime` upgraded `1.30.0` → `1.31.1` (package-only; no DirectML package or per-graph thread default changes).
+- `onnxruntime_ggml` v0.2.0 remains compatible: `tools/ggml_probe` on `resources/models_v1/atri/vits.onnx` reported a Vulkan GPU device (`Radeon RX 5500 XT`, `Vulkan0`), `1907/1907` nodes claimed and GPU-resident weights, with session ready in ~1.2 s and p50 step ~36.5 ms in the probe workload. No silent CPU fallback was observed in the plugin logs.
+- Defaults (`IntraOpNumThreads: 0`, `InterOpNumThreads: 1`, `GraphOptimizationLevel: 2`, `UseVocoderGgml: true`) are unchanged.
 
 ## Streaming Retest Matrix
 

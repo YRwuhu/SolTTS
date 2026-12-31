@@ -9,6 +9,8 @@ except ImportError:
     onnx = None
 
 import argparse
+import datetime
+import hashlib
 import logging
 import tempfile
 import shutil
@@ -251,38 +253,106 @@ ENCODER_KEYS = [
 # CORE PIPELINE FUNCTIONS
 # ==============================================================================
 
+class ConverterError(RuntimeError):
+    """Fatal V1 conversion error: conversion must not publish partial/invalid models."""
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _tensor_shape(tensor):
+    try:
+        return tuple(int(d) for d in tensor.shape)
+    except Exception:
+        return None
+
+
 def patch_and_save_embedded(shell_path, weight_map, output_path, is_fp16=True):
+    """Embed checkpoint weights into an ONNX shell. Fails closed on any integrity issue."""
+    if onnx is None:
+        raise ConverterError("onnx is not installed; cannot build V1 models.")
+    if not os.path.exists(shell_path):
+        raise ConverterError(f"ONNX shell not found: {shell_path}")
+
     logger.info(f"Embedding weights into {os.path.basename(shell_path)} -> {os.path.basename(output_path)}")
     model = onnx.load_model(shell_path, load_external_data=False)
     initializer_map = {init.name: init for init in model.graph.initializer}
-    
+
+    # Every external-data initializer in the shell is a required tensor.
+    required = [name for name, init in initializer_map.items()
+                if init.data_location == onnx.TensorProto.EXTERNAL]
+    if not required:
+        required = list(initializer_map.keys())
+
+    missing = [name for name in required if name not in weight_map or weight_map[name] is None]
+    if missing:
+        raise ConverterError(
+            f"Missing required tensor(s) for {os.path.basename(shell_path)}: {', '.join(missing[:8])}"
+            + (f" (+{len(missing) - 8} more)" if len(missing) > 8 else ""))
+
     count = 0
-    for key, tensor in weight_map.items():
-        if key in initializer_map:
-            tensor_proto = initializer_map[key]
-            if is_fp16:
-                numpy_array = tensor.to(torch.float16).cpu().numpy().astype(np.float32)
-            else:
-                numpy_array = tensor.to(torch.float32).cpu().numpy()
-                
-            proto_size = 1
-            for d in list(tensor_proto.dims): proto_size *= d
-            numpy_size = numpy_array.size
-            
-            if proto_size != numpy_size:
-                logger.error(f"❌ SHAPE MISMATCH for {key}: Shell expects size {proto_size}, got {numpy_size}")
-            
-            tensor_proto.raw_data = numpy_array.tobytes()
-            del tensor_proto.external_data[:]
-            tensor_proto.data_location = onnx.TensorProto.DEFAULT
-            count += 1
-    
-    unpatched_count = sum(1 for t in model.graph.initializer if t.data_location == onnx.TensorProto.EXTERNAL)
-    if unpatched_count > 0:
-        logger.error(f"❌ {unpatched_count} tensors were NOT patched!")
-            
-    onnx.save(model, output_path)
+    for key in required:
+        tensor = weight_map[key]
+        tensor_proto = initializer_map[key]
+        expected_dims = tuple(int(d) for d in tensor_proto.dims)
+        expected_size = 1
+        for d in expected_dims:
+            expected_size *= d
+
+        try:
+            numpy_array = tensor.to(torch.float16).cpu().numpy().astype(np.float32) if is_fp16 else tensor.to(torch.float32).cpu().numpy()
+        except Exception as exc:
+            raise ConverterError(f"Cannot convert tensor '{key}' to numpy: {exc}") from exc
+
+        if numpy_array.size != expected_size or tuple(numpy_array.shape) != expected_dims:
+            raise ConverterError(
+                f"Tensor shape mismatch for '{key}' in {os.path.basename(shell_path)}: "
+                f"shell expects {list(expected_dims)} ({expected_size} elements), got {list(numpy_array.shape)} ({numpy_array.size} elements)")
+
+        tensor_proto.raw_data = numpy_array.tobytes()
+        del tensor_proto.external_data[:]
+        tensor_proto.data_location = onnx.TensorProto.DEFAULT
+        count += 1
+
+    unpatched = [t.name for t in model.graph.initializer if t.data_location == onnx.TensorProto.EXTERNAL]
+    if unpatched:
+        raise ConverterError(
+            f"{len(unpatched)} external tensor(s) were NOT patched in {os.path.basename(shell_path)}: {', '.join(unpatched[:8])}")
+
+    for init in model.graph.initializer:
+        if init.data_location == onnx.TensorProto.EXTERNAL:
+            raise ConverterError(f"External tensor remains: {init.name}")
+        if init.data_type == onnx.TensorProto.FLOAT:
+            expected_bytes = 4
+            for d in init.dims:
+                expected_bytes *= int(d)
+            if len(init.raw_data) != expected_bytes:
+                raise ConverterError(
+                    f"Initializer '{init.name}' byte length {len(init.raw_data)} does not match expected {expected_bytes}")
+
+    try:
+        onnx.checker.check_model(model, full_check=False)
+    except Exception as exc:
+        raise ConverterError(f"ONNX checker rejected {os.path.basename(shell_path)}: {exc}") from exc
+
+    tmp_path = output_path + ".tmp"
+    try:
+        onnx.save(model, tmp_path)
+        os.replace(tmp_path, output_path)
+    except Exception:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
     logger.info(f"  Embedded {count} tensors.")
+
 
 def simplify_model(input_path: str, output_path: str):
     try:
@@ -290,6 +360,9 @@ def simplify_model(input_path: str, output_path: str):
         logger.info(f"Simplifying: {os.path.basename(input_path)}")
         model = onnx.load(input_path)
         model_simp, check = simplify(model)
+        if not check:
+            logger.warning(f"Simplification verification failed for {os.path.basename(input_path)}; keeping previous stage.")
+            return False
         onnx.save(model_simp, output_path)
         return True
     except ImportError:
@@ -299,19 +372,20 @@ def simplify_model(input_path: str, output_path: str):
         logger.error(f"Simplification failed: {e}")
         return False
 
+
 def quantize_model_dynamic(input_path: str, output_path: str):
     try:
         from onnxruntime.quantization import quantize_dynamic, QuantType
         from onnxruntime.quantization.shape_inference import quant_pre_process
         logger.info(f"Quantizing: {os.path.basename(input_path)}")
-        
+
         with tempfile.TemporaryDirectory() as tmp_dir:
             preprocessed_path = os.path.join(tmp_dir, "preprocessed.onnx")
             try:
                 quant_pre_process(input_model_path=input_path, output_model_path=preprocessed_path, skip_symbolic_shape=True)
-            except:
+            except Exception:
                 shutil.copy(input_path, preprocessed_path)
-                
+
             quantize_dynamic(
                 model_input=preprocessed_path,
                 model_output=output_path,
@@ -329,17 +403,147 @@ def quantize_model_dynamic(input_path: str, output_path: str):
         logger.error(f"Quantization failed: {e}")
         return False
 
-# ==============================================================================
-# MAIN WORKFLOW
-# ==============================================================================
+
+EXPECTED_MODEL_IO = {
+    "t2s_encoder.onnx": ({"ref_seq", "text_seq", "ref_bert", "text_bert", "ssl_content"}, {"x", "prompts"}),
+    "t2s_first_stage_decoder.onnx": ({"x", "prompts"}, {"y", "y_emb", "present_k_layer_0"}),
+    "t2s_stage_decoder.onnx": ({"iy", "iy_emb", "past_k_layer_0"}, {"y", "y_emb", "stop_condition_tensor", "present_k_layer_0"}),
+    "vits.onnx": ({"text_seq", "pred_semantic"}, {"audio"}),
+    "prompt_encoder.onnx": ({"ref_audio", "sv_emb"}, {"ge", "ge_advanced"}),
+}
+
+
+def verify_converted_models(directory):
+    if onnx is None:
+        raise ConverterError("onnx is not installed; cannot verify converted models.")
+    for name, (required_inputs, required_outputs) in EXPECTED_MODEL_IO.items():
+        path = os.path.join(directory, name)
+        if not os.path.isfile(path) or os.path.getsize(path) == 0:
+            raise ConverterError(f"Required model file missing or empty: {name}")
+        try:
+            model = onnx.load_model(path, load_external_data=False)
+        except Exception as exc:
+            raise ConverterError(f"Failed to load converted model {name}: {exc}") from exc
+        init_names = {init.name for init in model.graph.initializer}
+        inputs = {i.name for i in model.graph.input if i.name not in init_names}
+        outputs = {o.name for o in model.graph.output}
+        missing_in = required_inputs - inputs
+        missing_out = required_outputs - outputs
+        if missing_in:
+            raise ConverterError(f"{name} is missing required inputs: {sorted(missing_in)}")
+        if missing_out:
+            raise ConverterError(f"{name} is missing required outputs: {sorted(missing_out)}")
+        external = [i.name for i in model.graph.initializer if i.data_location == onnx.TensorProto.EXTERNAL]
+        if external:
+            raise ConverterError(f"{name} still references external tensor data: {', '.join(external[:5])}")
+        try:
+            onnx.checker.check_model(model, full_check=False)
+        except Exception as exc:
+            raise ConverterError(f"ONNX checker rejected converted model {name}: {exc}") from exc
+
+    pair = ["t2s_first_stage_decoder_kvlayout.onnx", "t2s_stage_decoder_kvlayout.onnx"]
+    present = [os.path.isfile(os.path.join(directory, p)) for p in pair]
+    if any(present) and not all(present):
+        raise ConverterError("KV layout model pair is incomplete: both first-stage and stage kvlayout models are required.")
+
+
+def write_manifest(staging_dir, args, git_version=None):
+    files = []
+    for name in sorted(os.listdir(staging_dir)):
+        path = os.path.join(staging_dir, name)
+        if not os.path.isfile(path) or name == "model_manifest.json":
+            continue
+        files.append({
+            "name": name,
+            "size": os.path.getsize(path),
+            "sha256": sha256_file(path),
+        })
+    manifest = {
+        "schema": "soltts-v1-model-manifest-v1",
+        "model_version": "v1",
+        "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "converter_version": git_version or "v1_converter",
+        "sources": {
+            "ckpt": {"name": os.path.basename(args.ckpt), "sha256": sha256_file(args.ckpt)},
+            "pth": {"name": os.path.basename(args.pth), "sha256": sha256_file(args.pth)},
+        },
+        "options": {
+            "simplify": bool(args.simplify),
+            "quantize": bool(args.quantize),
+            "clean": bool(args.clean),
+        },
+        "files": files,
+    }
+    manifest_path = os.path.join(staging_dir, "model_manifest.json")
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=2)
+    return manifest_path
+
+
+def publish_staging(staging_dir, out_dir):
+    """Publish validated staging contents into out_dir with rollback on failure."""
+    os.makedirs(out_dir, exist_ok=True)
+    staged = sorted(os.listdir(staging_dir))
+    backup_dir = tempfile.mkdtemp(prefix=".publish_backup_", dir=os.path.dirname(out_dir) or ".")
+    moved_old = []
+    installed = []
+    try:
+        for name in staged:
+            src = os.path.join(staging_dir, name)
+            dst = os.path.join(out_dir, name)
+            if os.path.exists(dst):
+                backup_dst = os.path.join(backup_dir, name)
+                shutil.copy2(dst, backup_dst)
+                moved_old.append((dst, backup_dst))
+            tmp_dst = dst + ".publish_tmp"
+            shutil.copy2(src, tmp_dst)
+            os.replace(tmp_dst, dst)
+            installed.append(dst)
+    except Exception:
+        for p in installed:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        for dst, backup_dst in moved_old:
+            try:
+                if os.path.exists(backup_dst):
+                    shutil.copy2(backup_dst, dst)
+            except OSError:
+                pass
+        raise
+    finally:
+        shutil.rmtree(backup_dir, ignore_errors=True)
+
 
 def run_conversion(args):
-    os.makedirs(args.out, exist_ok=True)
-    
+    ckpt = os.path.abspath(args.ckpt)
+    pth = os.path.abspath(args.pth)
+    shells = os.path.abspath(args.shells)
+    out_dir = os.path.abspath(args.out)
+
+    if not os.path.isfile(ckpt):
+        raise ConverterError(f"GPT checkpoint not found: {ckpt}")
+    if not os.path.isfile(pth):
+        raise ConverterError(f"SoVITS weights not found: {pth}")
+    if not os.path.isdir(shells):
+        raise ConverterError(f"Shells directory not found: {shells}")
+
+    required_shells = [
+        "t2s_encoder_fp32.onnx",
+        "t2s_first_stage_decoder_fp32.onnx",
+        "t2s_stage_decoder_fp32.onnx",
+        "vits_fp32.onnx",
+        "prompt_encoder_fp32.onnx",
+    ]
+    missing_shells = [s for s in required_shells if not os.path.isfile(os.path.join(shells, s))]
+    if missing_shells:
+        raise ConverterError(f"Required shell template(s) missing: {', '.join(missing_shells)}")
+
     logger.info("Loading PyTorch weights...")
-    gpt_weights = load_weights(args.ckpt, "GPT")
-    sovits_weights = load_weights(args.pth, "SoVITS")
-    
+    gpt_weights = load_weights(ckpt, "GPT")
+    sovits_weights = load_weights(pth, "SoVITS")
+
     work_items = [
         {
             "name": "t2s_encoder",
@@ -347,7 +551,7 @@ def run_conversion(args):
             "is_fp16": False,
             "map": lambda: {
                 **{f"encoder.{k[6:]}": gpt_weights[k] for k in gpt_weights if k.startswith("model.ar_") or k.startswith("model.bert_")},
-                **{"vits.ssl_proj.weight": sovits_weights["ssl_proj.weight"], 
+                **{"vits.ssl_proj.weight": sovits_weights["ssl_proj.weight"],
                    "vits.ssl_proj.bias": sovits_weights["ssl_proj.bias"],
                    "vits.quantizer.vq.layers.0._codebook.embed": sovits_weights["quantizer.vq.layers.0._codebook.embed"]}
             }
@@ -356,21 +560,21 @@ def run_conversion(args):
             "name": "t2s_first_stage_decoder",
             "shell": "t2s_first_stage_decoder_fp32.onnx",
             "is_fp16": True,
-            "map": lambda: {k: gpt_weights[f"model.{k.replace('transformer_encoder', 'h')}"] 
+            "map": lambda: {k: gpt_weights[f"model.{k.replace('transformer_encoder', 'h')}"]
                            for k in get_t2s_keys() if f"model.{k.replace('transformer_encoder', 'h')}" in gpt_weights}
         },
         {
             "name": "t2s_stage_decoder",
             "shell": "t2s_stage_decoder_fp32.onnx",
             "is_fp16": True,
-            "map": lambda: {k: gpt_weights[f"model.{k.replace('transformer_encoder', 'h')}"] 
+            "map": lambda: {k: gpt_weights[f"model.{k.replace('transformer_encoder', 'h')}"]
                            for k in get_t2s_keys() if f"model.{k.replace('transformer_encoder', 'h')}" in gpt_weights}
         },
         {
             "name": "vits",
             "shell": "vits_fp32.onnx",
             "is_fp16": True,
-            "map": lambda: {k: sovits_weights[k[9:] if k.startswith("vq_model.") else k] 
+            "map": lambda: {k: sovits_weights[k[9:] if k.startswith("vq_model.") else k]
                            for k in get_vits_keys() if (k[9:] if k.startswith("vq_model.") else k) in sovits_weights}
         },
         {
@@ -381,55 +585,56 @@ def run_conversion(args):
         }
     ]
 
-    for item in work_items:
-        shell_path = os.path.join(args.shells, item["shell"])
-        if not os.path.exists(shell_path):
-            logger.warning(f"Shell not found: {shell_path}, skipping {item['name']}")
-            continue
-            
-        name = item["name"]
-        # Define paths
-        fp32_path = os.path.join(args.out, f"{name}_fp32.onnx")
-        int8_path = os.path.join(args.out, f"{name}_int8.onnx")
-        opt_path = os.path.join(args.out, f"{name}_opt.onnx")
-        final_path = os.path.join(args.out, f"{name}.onnx")
-        
-        # 1. Export the base FP32 model
-        patch_and_save_embedded(shell_path, item["map"](), fp32_path, is_fp16=item["is_fp16"])
-        current_path = fp32_path
-        
-        # 2. Optional: dynamic quantization (INT8) — users prefer quantization first
-        if args.quantize:
-            if quantize_model_dynamic(current_path, int8_path):
-                current_path = int8_path
-            else:
-                logger.warning(f"Quantization failed for {name}, falling back to previous stage.")
-                
-        # 3. Optional: model simplification (Simplify) — simplifying after quantization works better
-        if args.simplify:
-            if simplify_model(current_path, opt_path):
-                current_path = opt_path
-            else:
-                logger.warning(f"Simplification failed for {name}, falling back to previous stage.")
-        
-        # 4. Finalize: name the latest result with the standard file name
-        logger.info(f"Finalizing {name}: {os.path.basename(current_path)} -> {os.path.basename(final_path)}")
-        if os.path.exists(final_path): os.remove(final_path)
-        shutil.copy(current_path, final_path)
-                
-        # 5. Clean up intermediate files
-        if args.clean:
-            logger.info(f"Cleaning intermediate files for {name}...")
-            for p in [fp32_path, int8_path, opt_path]:
-                if os.path.exists(p):
-                    try:
-                        os.remove(p)
-                    except Exception as e:
-                        logger.warning(f"Failed to remove {p}: {e}")
+    parent = os.path.dirname(out_dir) or "."
+    os.makedirs(parent, exist_ok=True)
+    staging = tempfile.mkdtemp(prefix=".soltts_v1_staging_", dir=parent)
+    try:
+        for item in work_items:
+            shell_path = os.path.join(shells, item["shell"])
+            name = item["name"]
+            fp32_path = os.path.join(staging, f"{name}_fp32.onnx")
+            int8_path = os.path.join(staging, f"{name}_int8.onnx")
+            opt_path = os.path.join(staging, f"{name}_opt.onnx")
+            final_path = os.path.join(staging, f"{name}.onnx")
 
-    logger.info("🎉 All models processed successfully!")
+            patch_and_save_embedded(shell_path, item["map"](), fp32_path, is_fp16=item["is_fp16"])
+            current_path = fp32_path
 
-if __name__ == "__main__":
+            if args.quantize:
+                if quantize_model_dynamic(current_path, int8_path):
+                    current_path = int8_path
+                else:
+                    logger.warning(f"Quantization failed for {name}, falling back to previous stage.")
+
+            if args.simplify:
+                if simplify_model(current_path, opt_path):
+                    current_path = opt_path
+                else:
+                    logger.warning(f"Simplification failed for {name}, falling back to previous stage.")
+
+            logger.info(f"Finalizing {name}: {os.path.basename(current_path)} -> {os.path.basename(final_path)}")
+            shutil.copy2(current_path, final_path)
+
+            if args.clean:
+                for p in [fp32_path, int8_path, opt_path]:
+                    if os.path.exists(p):
+                        try:
+                            os.remove(p)
+                        except OSError as e:
+                            logger.warning(f"Failed to remove {p}: {e}")
+
+        verify_converted_models(staging)
+        write_manifest(staging, args)
+        publish_staging(staging, out_dir)
+        logger.info(f"All V1 models converted and verified in {out_dir}")
+    except Exception:
+        logger.exception("V1 conversion failed; staging files were discarded and output was not modified.")
+        raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description="SolTTS V1 Unified Converter")
     parser.add_argument("--ckpt", required=True, help="Path to GPT .ckpt file")
     parser.add_argument("--pth", required=True, help="Path to SoVITS .pth file")
@@ -438,6 +643,14 @@ if __name__ == "__main__":
     parser.add_argument("--simplify", action="store_true", help="Enable model simplification")
     parser.add_argument("--quantize", action="store_true", help="Enable dynamic INT8 quantization")
     parser.add_argument("--clean", action="store_true", help="Remove intermediate files")
+    args = parser.parse_args(argv)
+    try:
+        run_conversion(args)
+    except Exception as exc:
+        logger.error(f"Conversion failed: {exc}")
+        return 1
+    return 0
 
-    args = parser.parse_args()
-    run_conversion(args)
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -6,7 +6,7 @@
 
 English | [简体中文](README_zh.md)
 
-SolTTS is a self-hosted text-to-speech engine built on ONNX Runtime and .NET 10. It runs converted GPT-SoVITS v2ProPlus ONNX models natively with no Python runtime dependency, and ships with a WebUI, HTTP API, CLI, and embeddable C# SDK.
+SolTTS is a self-hosted text-to-speech engine built on **ONNX Runtime and .NET 10**, with a single V1 inference engine (`TtsEngineV1` / `InferenceEngineV1`). It runs converted GPT-SoVITS ONNX models with no Python runtime dependency for inference, and ships with a WebUI, HTTP API, OpenAI-compatible API, batch API, CLI, and embeddable C# SDK.
 
 ## Interface
 
@@ -29,19 +29,18 @@ SolTTS is a self-hosted text-to-speech engine built on ONNX Runtime and .NET 10.
   </tr>
 </table>
 
-The WebUI ships with the SolTTS app icon (favicon, PWA manifest, and Windows
-executable icon), a dark/light theme, and English/Chinese language switching.
-
 ## Capabilities
 
+- **V1 ONNX inference only**: one engine path (`TtsEngineV1` → `InferenceEngineV1`), ONNX Runtime 1.31.1, native KV layout decoders, parallel sentence decoding, and streaming cross-sentence overlap.
 - **Voice cloning**: synthesize speech from a short reference clip and transcript.
-- **Low-latency streaming**: incremental audio streaming via HTTP (`audio/pcm`, 32 kHz `f32le`) and local playback.
-- **Mixed-language G2P**: Chinese/English and Chinese/Japanese code-switching in the same utterance.
-- **Emotion guidance**: 19-label emotion control via speaker-embedding direction vectors (`τ`), supporting weighted blends (e.g. `happy:0.6,shy:0.4`) and optional speaking-rate presets without emotional reference audio. See [docs/EMOTION_CONTROL.md](docs/EMOTION_CONTROL.md).
-- **Hybrid GPU acceleration**: runs the VITS vocoder on GPU via [onnxruntime-ggml](https://github.com/thewh1teagle/onnxruntime-ggml) (Vulkan on Windows/Linux, Metal on macOS) with automatic CPU fallback.
-- **Built-in tooling**: WebUI for synthesis, voice/reference management, runtime settings, and GPT-SoVITS v2ProPlus model conversion, plus OpenAPI/Scalar API documentation.
-
-> SolTTS currently provides V1 (ONNX) inference only. Legacy V2 configuration markers are ignored; macOS also uses V1.
+- **Low-latency streaming**: bounded-channel streaming over HTTP (`audio/pcm`, 32 kHz `f32le`) and local playback, with cancellation-safe background tasks and capability-token streaming sessions.
+- **Mixed-language G2P**: Chinese / English / Japanese code-switching, hardened normalization and G2P rules, custom dictionary language validation, and reference-audio G2P independent of request language filters.
+- **BERT frontend**: span-aligned tokenization, 512-token sliding windows with 128-token overlap, and a span-aware feature cache.
+- **Emotion guidance**: 19-label emotion control via speaker-embedding direction vectors (`τ`), weighted blends (`happy:0.6,shy:0.4`), and optional speaking-rate presets. See [docs/EMOTION_CONTROL.md](docs/EMOTION_CONTROL.md).
+- **Hybrid GPU vocoder**: runs the VITS vocoder on GPU via [onnxruntime-ggml](https://github.com/thewh1teagle/onnxruntime-ggml) (Vulkan on Windows/Linux, Metal on macOS) with automatic CPU fallback and diagnostics.
+- **Production service layer**: request validation, deterministic 400/429/503 mapping, optional API keys/admin loopback guard, path confinement, CSP/DOM-safe WebUI, atomic config save, graceful shutdown, health/readiness/status probes.
+- **Batch & OpenAI-compatible APIs**: `/api/tts/batch`, `/api/tts/batch/stream` (NDJSON), `/v1/audio/speech`, `/v1/models`.
+- **Tooling**: WebUI for synthesis/voices/config, V1 model converter with fail-closed validation + manifest + verifier, and OpenAPI/Scalar docs at `/scalar`.
 
 ## Quick Start
 
@@ -49,76 +48,64 @@ executable icon), a dark/light theme, and English/Chinese language switching.
 
 Pre-built self-contained packages are available on the [Releases](https://github.com/YRwuhu/SolTTS/releases) page. No .NET runtime installation is required.
 
-1. Download and extract the Windows archive. Keep the `resources/` directory alongside the executables.
-2. Start the server:
-
-```powershell
-.\sol-server.exe
-```
-
-3. Open the WebUI at <http://localhost:5000> (interactive API docs are available at <http://localhost:5000/scalar>).
+1. Download and extract the archive; keep `resources/` alongside the executables.
+2. Start the server: `.\sol-server.exe`
+3. Open the WebUI at <http://localhost:5000> (API docs at `/scalar`).
 
 ### CLI
 
 ```bash
-# Synthesize to a WAV file
 sol-cli.exe -O out.wav -- "今天天气真好。"
-
-# Stream directly to the default audio device
 sol-cli.exe -s -- "今天天气真好。"
-
-# Apply emotion guidance or weighted blends (English IDs, Chinese names, and aliases are accepted)
 sol-cli.exe -e happy -a 0.35 -O happy.wav -- "今天天气真好呀。"
-sol-cli.exe -e "happy:0.6,shy:0.4" -a 0.35 -O blend.wav -- "能和你一起走真开心。"
+sol-cli.exe --json --speed 1.1 --top-k 20 -O out.wav -- "今天天气真好。"
 ```
 
-Running `sol-cli.exe` without text enters interactive mode, where you can switch voices (`/avatar`), references (`/ref`), emotions (`/emotion happy 0.3`), languages (`/langs zh,en`), and streaming mode (`/stream`). Run `sol-cli.exe --help` for the full option list.
+Running `sol-cli.exe` without text enters interactive mode (`/avatar`, `/ref`, `/emotion`, `/langs`, `/stream`, `/reload`, `/exit`). `--help` lists options; exit codes are `0` success, `1` runtime error, `2` invalid arguments, `130` cancelled.
 
 ### HTTP API
 
-All endpoints live under `/api/tts`. Full schemas are served at `/scalar`.
-
 ```bash
-# Full synthesis (returns audio/wav)
+# Full synthesis (audio/wav)
 curl -X POST http://localhost:5000/api/tts/predict \
   -H "Content-Type: application/json" \
   -d '{"text":"今天天气真好。","emotionId":"happy","emotionAlpha":0.3}' \
   -o out.wav
 
-# Emotion blend
-curl -X POST http://localhost:5000/api/tts/predict \
-  -H "Content-Type: application/json" \
-  -d '{"text":"才、才不是特意等你的呢！","emotionId":"angry:0.4,shy:0.6","emotionAlpha":0.35}' \
-  -o blend.wav
-
-# Streaming synthesis (32 kHz mono float32 PCM, playable directly with ffplay)
+# Streaming synthesis (32 kHz mono float32 PCM)
 ffplay -f f32le -ar 32000 -ac 1 \
-  "http://localhost:5000/api/tts/predict-stream?text=今天天气真好&emotionId=happy&emotionAlpha=0.3"
+  "http://localhost:5000/api/tts/predict-stream?text=今天天气真好"
 
-# List loaded emotions and readiness status
-curl http://localhost:5000/api/tts/emotions
+# Streaming session (returns capability token)
+curl -X POST http://localhost:5000/api/tts/stream/create \
+  -H "Content-Type: application/json" -d '{"text":"你好"}'
+
+# Batch / OpenAI-compatible
+curl -X POST http://localhost:5000/api/tts/batch -H "Content-Type: application/json" \
+  -d '{"items":[{"text":"第一句"},{"text":"Second"}]}'
+curl http://localhost:5000/v1/models
 ```
 
-Two-step streaming sessions (`POST /api/tts/stream/create` followed by `GET /api/tts/stream/{sessionId}`) are also available for browser clients that need JSON request payloads.
+Full endpoint reference: [docs/API.md](docs/API.md), [docs/BATCH_API.md](docs/BATCH_API.md), [docs/OPENAI_API.md](docs/OPENAI_API.md).
 
 ## Configuration
 
-Runtime behavior is controlled by `config.yaml` (generated from [`config.template.yaml`](config.template.yaml)). Pass `-c <path>` to either `sol-server` or `sol-cli` to load an alternate file.
-
-Commonly adjusted options:
+Runtime behavior is controlled by `config.yaml` (generated from [`config.template.yaml`](config.template.yaml)). Pass `-c <path>` to `sol-server` or `sol-cli`.
 
 | Key | Default | Description |
 |---|---|---|
-| `ResourcesDir` | `./resources` | Root directory containing models, G2P dictionaries, avatars, and emotion vectors. |
-| `DefaultAvatarId` | `atri` | Default voice ID used when requests omit `avatarId`. |
-| `UseVocoderGgml` | `true` | Offload `vits.onnx` to Vulkan/Metal via `onnxruntime_ggml`. Falls back to CPU if unavailable. |
-| `UseNativeKvLayout` | `true` | Use pre-converted native-KV decoders (`*_kvlayout.onnx`) when present. |
-| `ParallelSentenceDegree` | `3` | Max sentences decoded concurrently for non-streaming requests (`1` disables). |
-| `VocoderRetriggerFactor` | `4.0` | Streaming vocoder retrigger growth factor (`1.2`–`4.0`). Higher values reduce redundant vocoder calls. |
-| `UseEmotionControl` | `true` | Enable emotion vector injection (`EmotionVectorPath`, `EmotionAlpha`, `UseEmotionProsodyPresets`). |
+| `ResourcesDir` | `./resources` | Root for models, G2P dictionaries, avatars, emotion vectors. |
+| `DefaultAvatarId` | `atri` | Default voice. |
+| `UseVocoderGgml` | `true` | Offload `vits.onnx` to ggml/Vulkan/Metal with CPU fallback. |
+| `UseNativeKvLayout` | `true` | Use matched `*_kvlayout.onnx` decoders when present. |
+| `ParallelSentenceDegree` | `3` | Max sentences decoded concurrently (non-streaming). |
+| `VocoderRetriggerFactor` | `4.0` | Streaming vocoder retrigger growth factor. |
+| `SentencePauseMs` / `BoundaryFadeMs` | `0` / `0` | Optional sentence boundary pause/fade (upstream recommends `200` / `10`). |
+| `PoolCapacity` / `MaxQueueDepth` / `QueueTimeoutMs` | `1` / `0` / `0` | Engine pool capacity and optional bounded wait queue (`0` = unbounded/unlimited). |
+| `TtsApiKey` / `AdminApiKey` / `OpenAIApiKey` | empty | Optional API keys (env overrides: `SOLTTS_API_KEY`, `SOLTTS_ADMIN_API_KEY`, `SOLTTS_OPENAI_API_KEY`). |
 | `G2P.Languages` | `["zh", "ja"]` | Active language pair (any two of `zh`, `en`, `ja`). |
 
-See [`config.template.yaml`](config.template.yaml) for the complete reference.
+See [`config.template.yaml`](config.template.yaml) and [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Building from Source
 
@@ -126,26 +113,24 @@ Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
 ```bash
 dotnet build SolTTS.sln -c Release
+dotnet test SolTTS.Tests/SolTTS.Tests.csproj -c Release
+dotnet test SolTTS.Web.Tests/SolTTS.Web.Tests.csproj -c Release
+dotnet test SolTTS.CLI.Tests/SolTTS.CLI.Tests.csproj -c Release
+python -m unittest discover -s tools/converter/tests -v
 ```
 
-Self-contained publish scripts are provided for each platform:
+Versioning is centralized in [`VERSION`](VERSION) + [`Directory.Build.props`](Directory.Build.props); `pack-release.sh` / `pack-mac-dmg.sh` read the same source.
 
-```bash
-./publish.ps1        # Windows (win-x64 -> publish/)
-./publish-linux.sh   # Linux (linux-x64 -> publish-linux/)
-./publish-mac.sh     # macOS (auto-detects arm64/x64 -> publish-mac-<arch>/)
-```
+Self-contained publish scripts: `./publish.ps1` (Windows), `./publish-linux.sh` (Linux), `./publish-mac.sh` (macOS).
 
-### Additional Components
-
-- **Model resources**: ONNX model weights are not tracked in git. Copy `resources/` from a release package or convert your own GPT-SoVITS v2ProPlus checkpoints (`.ckpt` / `.pth`) via the WebUI converter.
-- **Model converter environment (Linux / macOS)**: Python is only needed if you use the built-in model converter. Run `./init-env.sh` (Linux) or `./init-env-mac.sh` (macOS) once to create `tools/converter/.venv`.
-- **GPU vocoder plugin**: Windows builds bundle `SolTTS.Core/third_party/onnxruntime_ggml.dll`. For Linux/macOS or custom paths, see [SolTTS.Core/third_party/README.md](SolTTS.Core/third_party/README.md).
-- **Docker**: A multi-stage `Dockerfile` is included at the repository root (expects a `resources-minimal/` directory in the build context and exposes port `5000`).
+- **Model resources**: ONNX weights are not tracked in git. Copy `resources/` from a release or convert checkpoints with the built-in V1 converter (see [docs/CONVERTER.md](docs/CONVERTER.md)).
+- **Converter environment (Linux/macOS)**: `./init-env.sh` / `./init-env-mac.sh` creates `tools/converter/.venv`.
+- **GPU vocoder plugin**: Windows bundles `SolTTS.Core/third_party/onnxruntime_ggml.dll`; see [SolTTS.Core/third_party/README.md](SolTTS.Core/third_party/README.md).
+- **Docker**: multi-stage `Dockerfile` at the repo root; requires `--build-arg RESOURCES_DIR=resources-minimal`, runs non-root, exposes port 5000 with a `/healthz` healthcheck and `/app/resources` volume.
 
 ## Performance
 
-Measured medians on a Ryzen 5 5500 (6C/12T) + Radeon RX 5500 XT with parallel sentence decoding, native KV layout, and the Vulkan GPU vocoder enabled:
+Reference environment: Ryzen 5 5500 (6C/12T) + Radeon RX 5500 XT, ONNX Runtime 1.31.1, `onnxruntime-ggml` 0.2.0 (Vulkan). Upgrading ORT kept ggml registration on the Vulkan GPU (verified with `tools/ggml_probe`, `1907/1907` nodes claimed).
 
 | Workload | Median |
 |---|---|
@@ -154,26 +139,33 @@ Measured medians on a Ryzen 5 5500 (6C/12T) + Radeon RX 5500 XT with parallel se
 | Streaming time to first audio (TTFB) | ~0.55–0.59 s |
 | Cold-start model load | ~7 s |
 
-Detailed benchmarks, decoder profiling, and investigated trade-offs are documented in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) and [docs/DECODER_BASELINE.md](docs/DECODER_BASELINE.md).
+Details and benchmark matrices: [docs/PERFORMANCE.md](docs/PERFORMANCE.md), [docs/DECODER_BASELINE.md](docs/DECODER_BASELINE.md).
 
 ## Repository Layout
 
 ```text
-SolTTS.Core/          V1 inference engine, G2P/BERT frontend, emotion controller, SDK
-SolTTS.Web/           ASP.NET Core HTTP server, Scalar OpenAPI UI, and WebUI frontend
+SolTTS.Core/          V1 engine, ONNX runtime, G2P/BERT frontend, emotion controller, SDK
+SolTTS.Web/           ASP.NET Core server, auth/security middleware, WebUI, Scalar OpenAPI
 SolTTS.CLI/           Command-line and interactive synthesis client
-SolTTS.Tests/         Unit tests (G2P, tone sandhi, emotion control)
-tools/                Model conversion scripts, emotion vector extraction, and benchmark harnesses
-docs/                 Technical documentation and benchmark reports
+SolTTS.Tests/         Core unit tests (pool/SDK, audio, quality guard, G2P hardcases, emotion)
+SolTTS.Web.Tests/     Web validation/auth/session/controller tests
+SolTTS.CLI.Tests/     CLI option/exit-code tests
+tools/                V1 converter/verifier, emotion tools, benchmark harnesses
+docs/                 Architecture, API, security, batch, OpenAI, G2P, quality, converter docs
 ```
 
 ## Documentation
 
-- [docs/EMOTION_CONTROL.md](docs/EMOTION_CONTROL.md) — Emotion guidance architecture, 19-label reference, blending, decorrelation, and custom extraction
-- [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — Benchmark summary, applied optimizations, and rejected experiments
-- [docs/DECODER_BASELINE.md](docs/DECODER_BASELINE.md) — V1 semantic decoder profiling, KV-layout rewrite, and CPU vs. GPU analysis
-- [docs/GPU_TRACK_PLAN.md](docs/GPU_TRACK_PLAN.md) — Feasibility analysis and staged design for GPU-resident decoder offload and multi-token verification
-- [docs/ATRI_EMOTION_REPORT.md](docs/ATRI_EMOTION_REPORT.md) — ATRI corpus annotation and 19-label direction vector evaluation report
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — V1-only architecture, lifecycle, streaming, frontend
+- [docs/API.md](docs/API.md) — HTTP endpoints, validation and errors
+- [docs/SECURITY.md](docs/SECURITY.md) — API keys, path confinement, CSP/XSS, atomic config
+- [docs/BATCH_API.md](docs/BATCH_API.md) / [docs/OPENAI_API.md](docs/OPENAI_API.md)
+- [docs/G2P.md](docs/G2P.md) — G2P hardening, custom dictionary, reference G2P, BERT alignment
+- [docs/QUALITY.md](docs/QUALITY.md) — QualityGuard, boundary settings, test/benchmark gates
+- [docs/CONVERTER.md](docs/CONVERTER.md) — V1 converter, verifier, manifest, Web jobs
+- [docs/EMOTION_CONTROL.md](docs/EMOTION_CONTROL.md) — emotion guidance reference
+- [docs/PERFORMANCE.md](docs/PERFORMANCE.md) / [docs/DECODER_BASELINE.md](docs/DECODER_BASELINE.md)
+- [docs/GPU_TRACK_PLAN.md](docs/GPU_TRACK_PLAN.md) / [docs/ATRI_EMOTION_REPORT.md](docs/ATRI_EMOTION_REPORT.md)
 
 ## License & Acknowledgements
 

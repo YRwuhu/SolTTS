@@ -79,9 +79,12 @@ fi
 if [ -d "tools" ]; then
     echo "📦 Copying tools directory (converter)..."
     mkdir -p "$PublishDir/tools/converter"
-    cp tools/converter/v1_converter.py "$PublishDir/tools/converter/v1_converter.py"
+    cp tools/converter/*.py "$PublishDir/tools/converter/"
     if [ -d "tools/converter/templates" ]; then
         cp -r tools/converter/templates "$PublishDir/tools/converter/templates"
+    fi
+    if [ -f "SolTTS.Core/third_party/README.md" ]; then
+        cp "SolTTS.Core/third_party/README.md" "$PublishDir/tools/converter/GGML_README.md"
     fi
     # macOS does not need the Windows-only Python runtime
     if [ -d "$PublishDir/tools/converter/runtime" ]; then

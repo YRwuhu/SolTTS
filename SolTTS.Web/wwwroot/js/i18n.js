@@ -200,10 +200,9 @@ const I18N = {
         'Failed to load emotions': '加载情感列表失败',
         'Failed to load emotions: {message}': '加载情感列表失败：{message}',
         ' — unavailable': '（不可用）',
-        ' — experimental': '（实验性）',
         '{count} emotion(s) have no usable direction vector and are disabled.': '{count} 个情感没有可用方向向量，已禁用。',
         'Emotion intensity α': '情感强度 α',
-        'Enable streaming playback (WIP)': '启用流式播放（开发中）',
+        'Enable streaming playback': '启用流式播放',
         'Synthesis Text': '合成文本',
         'Supports mixed Chinese / English / Japanese input': '支持中 / 英 / 日混合输入',
         'Synthesize & Play': '合成并播放',
@@ -334,7 +333,10 @@ const I18N = {
         if (typeof Dashboard !== 'undefined') Dashboard.update();
         if (typeof Avatars !== 'undefined') Avatars.renderList();
         if (typeof Config !== 'undefined') Config.renderForm();
-        if (typeof Playground !== 'undefined') Playground.updateAvatars();
+        if (typeof Playground !== 'undefined') {
+            Playground.updateAvatars();
+            Playground.refreshEmotionOptions();
+        }
         if (typeof HyperOS !== 'undefined' && typeof App !== 'undefined') HyperOS.updateChrome(App.state.activeTab);
     },
 

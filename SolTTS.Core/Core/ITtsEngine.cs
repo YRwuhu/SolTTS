@@ -21,6 +21,15 @@ namespace SolTTS.Core.Core
         Task LoadAsync(Config.TTSConfig config);
 
         /// <summary>
+        /// Asynchronously load the models and resources required by the engine (cancellable).
+        /// </summary>
+        Task LoadAsync(Config.TTSConfig config, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return LoadAsync(config);
+        }
+
+        /// <summary>
         /// Current readiness of the 19 emotion labels. Engines without emotion support return null.
         /// </summary>
         IReadOnlyList<EmotionInfo>? GetEmotionCatalog();
@@ -32,6 +41,15 @@ namespace SolTTS.Core.Core
         /// <param name="options">Inference options (speed, noise scale, etc.).</param>
         /// <returns>A TtsResult containing the audio sample array and metadata.</returns>
         Task<TtsResult> PredictAsync(string text, TtsOptions options);
+
+        /// <summary>
+        /// Run cancellable asynchronous inference and return the complete audio data with metadata.
+        /// </summary>
+        Task<TtsResult> PredictAsync(string text, TtsOptions options, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return PredictAsync(text, options);
+        }
 
         /// <summary>
         /// Run streaming inference, continuously returning audio chunks.
@@ -50,6 +68,40 @@ namespace SolTTS.Core.Core
     {
         public float[] Audio { get; set; } = Array.Empty<float>();
         public int TokenCount { get; set; }
+        public int SampleRate { get; set; }
+        public InferenceStats? Stats { get; set; }
+    }
+
+    /// <summary>
+    /// One item in a batch synthesis request.
+    /// </summary>
+    public sealed class TtsBatchRequestItem
+    {
+        public string Text { get; set; } = string.Empty;
+        public TtsOptions? Options { get; set; }
+        public string? AvatarId { get; set; }
+        public string? ReferenceId { get; set; }
+    }
+
+    /// <summary>
+    /// One result in a batch synthesis response. Errors are isolated per item.
+    /// </summary>
+    public sealed class TtsBatchItemResult
+    {
+        public TtsBatchItemResult(int index, string text, bool success, TtsResult? result, string? error)
+        {
+            Index = index;
+            Text = text;
+            Success = success;
+            Result = result;
+            Error = error;
+        }
+
+        public int Index { get; }
+        public string Text { get; }
+        public bool Success { get; }
+        public TtsResult? Result { get; }
+        public string? Error { get; }
     }
 
     /// <summary>
@@ -152,6 +204,16 @@ namespace SolTTS.Core.Core
         /// Uses the global configuration when not set.
         /// </summary>
         public bool? DebugMode { get; set; }
+
+        /// <summary>
+        /// Sentence boundary pause override (ms, 0-5000). Uses the global configuration when not set.
+        /// </summary>
+        public int? SentencePauseMs { get; set; }
+
+        /// <summary>
+        /// Boundary fade window override (ms, 0-200). Uses the global configuration when not set.
+        /// </summary>
+        public int? BoundaryFadeMs { get; set; }
 
         /// <summary>
         /// Allowed language list (e.g. ["zh", "en"]).

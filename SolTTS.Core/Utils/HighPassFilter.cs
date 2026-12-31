@@ -18,6 +18,13 @@ namespace SolTTS.Core.Utils
             _alpha = rc / (rc + dt);
         }
 
+        /// <summary>Reset filter state (clears the DC-removal memory).</summary>
+        public void Reset()
+        {
+            _prevInput = 0f;
+            _prevOutput = 0f;
+        }
+
         public void Process(Span<float> samples)
         {
             for (int i = 0; i < samples.Length; i++)

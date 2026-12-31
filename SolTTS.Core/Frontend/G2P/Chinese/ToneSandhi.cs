@@ -1,12 +1,30 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using SolTTS.Core.Frontend.G2P.Common;
 
 namespace SolTTS.Core.Frontend.G2P.Chinese
 {
+    public sealed class ToneSandhiSegment
+    {
+        public string Word { get; }
+        public string Pos { get; }
+        public List<string> Pinyins { get; }
+        public bool IsCustom { get; }
+        public bool IsPunctuation { get; }
+
+        public ToneSandhiSegment(string word, string pos, List<string> pinyins, bool isCustom = false, bool isPunctuation = false)
+        {
+            Word = word;
+            Pos = pos;
+            Pinyins = pinyins;
+            IsCustom = isCustom;
+            IsPunctuation = isPunctuation;
+        }
+    }
     /// <summary>
-    /// Chinese tone sandhi processor.
-    /// Ported in full from Genie-TTS ToneSandhi.py.
+    /// 中文变调处理器。
+    /// 完整移植自 Genie-TTS 的 ToneSandhi.py。
     /// </summary>
     public class ToneSandhi
     {
@@ -65,9 +83,39 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
         };
 
         private static readonly string Punc = "：，；。？！“”‘’':,;.?!";
+        private static readonly string ChineseNumerals = "零〇一二三四五六七八九十百千万亿两";
+        private static readonly string ChineseSerialDigits = "零〇一二三四五六七八九幺";
+
+        internal static bool IsPunctuationOrSeparator(string word)
+        {
+            if (string.IsNullOrWhiteSpace(word))
+                return true;
+            if (Symbols.Punctuation.Contains(word))
+                return true;
+            return word.All(c => char.IsPunctuation(c) || char.IsSeparator(c) || char.IsWhiteSpace(c) || Punc.Contains(c));
+        }
+
+        private static bool IsChineseNumeral(char c) => char.IsDigit(c) || ChineseNumerals.Contains(c);
+
+        private static bool IsChineseSerialDigit(char c) => char.IsDigit(c) || ChineseSerialDigits.Contains(c);
+
+        private static bool IsParticlePos(string pos) =>
+            !string.IsNullOrEmpty(pos) && (pos.StartsWith("y") || pos.StartsWith("u"));
+
+        private static bool IsStructuralParticlePos(string pos) =>
+            !string.IsNullOrEmpty(pos) && pos.StartsWith("u");
+
+        private static bool IsVerbOrAdjectivePos(string pos) =>
+            !string.IsNullOrEmpty(pos) && (pos.StartsWith("v") || pos.StartsWith("a"));
+
+        private static bool IsReduplication(string word) =>
+            word.Length == 2 && word[0] == word[1];
 
         public List<string> ModifyTones(string word, string pos, List<string> finals)
         {
+            if (string.IsNullOrEmpty(word) || finals.Count == 0 || finals.Count != word.Length)
+                return finals;
+
             finals = BuSandhi(word, finals);
             finals = YiSandhi(word, finals);
             finals = NeuralSandhi(word, pos, finals);
@@ -77,52 +125,56 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
 
         private List<string> NeuralSandhi(string word, string pos, List<string> finals)
         {
-            // 1. Reduplication (nouns, verbs, adjectives)
+            if (MustNotNeuralToneWords.Contains(word))
+            {
+                return finals;
+            }
+
+            // 1. 叠词处理 (名词、动词、形容词)
             for (int i = 1; i < word.Length; i++)
             {
                 if (word[i] == word[i - 1] &&
-                    (pos.StartsWith("n") || pos.StartsWith("v") || pos.StartsWith("a")) &&
-                    !MustNotNeuralToneWords.Contains(word))
+                    (pos.StartsWith("n") || pos.StartsWith("v") || pos.StartsWith("a")))
                 {
                     finals[i] = ReplaceTone(finals[i], '5');
                 }
             }
 
-            // 2. Modal particles
-            if (word.Length >= 1 && "吧呢哈啊呐噻嘛吖嗨呐哦哒额滴哩哟喽啰耶喔诶".Contains(word[^1]))
+            // 2. 语气助词 (仅单字且为助词/语气词)
+            if (word.Length == 1 && "吧呢哈啊呐噻嘛吖嗨哦哒额滴哩哟喽啰耶喔诶".Contains(word[0]) && IsParticlePos(pos))
             {
                 finals[^1] = ReplaceTone(finals[^1], '5');
             }
-            // 3. Structural particles
-            else if (word.Length >= 1 && "的地得".Contains(word[^1]))
+            // 3. 结构助词 (仅单字且为结构助词)
+            else if (word.Length == 1 && "的地得".Contains(word[0]) && IsStructuralParticlePos(pos))
             {
                 finals[^1] = ReplaceTone(finals[^1], '5');
             }
-            // 4. Aspect particles, e.g. 走了, 看着, 去过
+            // 4. 助词 e.g. 走了, 看着, 去过
             else if (word.Length == 1 && "了着过".Contains(word) && (pos == "ul" || pos == "uz" || pos == "ug"))
             {
                 finals[^1] = ReplaceTone(finals[^1], '5');
             }
-            // 5. Noun suffixes, e.g. 们, 子
-            else if (word.Length > 1 && "们子".Contains(word[^1]) && (pos == "r" || pos == "n") && !MustNotNeuralToneWords.Contains(word))
+            // 5. 名词后缀 e.g. 们, 子
+            else if (word.Length > 1 && "们子".Contains(word[^1]) && (pos == "r" || pos == "n"))
             {
                 finals[^1] = ReplaceTone(finals[^1], '5');
             }
-            // 6. Locative words, e.g. 桌上, 地下, 家里
+            // 6. 方位词 e.g. 桌上, 地下, 家里
             else if (word.Length > 1 && "上下里".Contains(word[^1]) && (pos == "s" || pos == "l" || pos == "f"))
             {
                 finals[^1] = ReplaceTone(finals[^1], '5');
             }
-            // 7. Directional verbs, e.g. 上来, 下去
+            // 7. 趋向动词 e.g. 上来, 下去
             else if (word.Length > 1 && "来去".Contains(word[^1]) && "上下进出回过起开".Contains(word[^2]))
             {
                 finals[^1] = ReplaceTone(finals[^1], '5');
             }
-            // 8. "个" as a measure word
+            // 8. "个" 作为量词
             else
             {
                 int geIdx = word.IndexOf('个');
-                if ((geIdx >= 1 && (char.IsDigit(word[geIdx - 1]) || "几有两半多各整每做是".Contains(word[geIdx - 1]))) || word == "个")
+                if ((geIdx >= 1 && (IsChineseNumeral(word[geIdx - 1]) || "几有两半多各整每做是".Contains(word[geIdx - 1]))) || word == "个")
                 {
                     finals[geIdx] = ReplaceTone(finals[geIdx], '5');
                 }
@@ -146,7 +198,7 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
             {
                 for (int i = 0; i < word.Length; i++)
                 {
-                    // "不" becomes second tone before fourth tone, e.g. 不怕
+                    // "不" 在四声前变二声, e.g. 不怕
                     if (word[i] == '不' && i + 1 < word.Length && GetTone(finals[i + 1]) == '4')
                     {
                         finals[i] = ReplaceTone(finals[i], '2');
@@ -158,21 +210,31 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
 
         private List<string> YiSandhi(string word, List<string> finals)
         {
-            // 1. "一" in a digit sequence does not change tone
-            if (word.Contains('一') && word.All(c => char.IsDigit(c) || c == '一'))
+            // 1. 数字序列中的 "一" 不变调 (排除百/千/万/亿等位值量词，保留 一百/一万 变调)
+            if (word.Contains('一') && word.All(IsChineseSerialDigit))
             {
                 return finals;
             }
-            // 2. "一" between reduplicated characters is neutral tone, e.g. 看一看
+            // 1b. 逐位读年份中的 "一" 不变调 (如 二零二一年、九一年)，保留 一年 变调
+            if (word.Contains('一') && word.Length >= 3 && word[^1] == '年' && word[..^1].All(IsChineseSerialDigit))
+            {
+                return finals;
+            }
+            // 2. 叠词中间的 "一" 读轻声, e.g. 看一看
             if (word.Length == 3 && word[1] == '一' && word[0] == word[2])
             {
                 finals[1] = ReplaceTone(finals[1], '5');
                 return finals;
             }
-            // 3. Ordinal "第一" does not change tone (yi1)
+            // 3. 序数词 "第一" 不变调 (yi1)
             if (word.StartsWith("第一"))
             {
                 finals[1] = ReplaceTone(finals[1], '1');
+                return finals;
+            }
+            // 3b. 序数日期中的 "一" 不变调 (一月、一月份、一日、一号)，保留 一年/一天/一个/一起/一定 变调
+            if (word is "一月" or "一月份" or "一日" or "一号")
+            {
                 return finals;
             }
 
@@ -180,13 +242,22 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
             {
                 if (word[i] == '一' && i + 1 < word.Length)
                 {
+                    // 复合数词/序数末尾的 "一" 不变调 (如 十一点、二十一岁、十一楼、十一个、一百零一岁)
+                    // 保留位值量词变调 (如 一万零一百 中的 一百)
+                    if (i > 0 &&
+                        (word[i - 1] == '十' || word[i - 1] == '零' || word[i - 1] == '〇' || IsChineseSerialDigit(word[i - 1])) &&
+                        !"百千万亿".Contains(word[i + 1]))
+                    {
+                        continue;
+                    }
+
                     char nextTone = GetTone(finals[i + 1]);
-                    // 4. "一" before fourth tone becomes second tone, e.g. 一段
+                    // 4. "一" 在四声前读二声, e.g. 一段
                     if (nextTone == '4')
                     {
                         finals[i] = ReplaceTone(finals[i], '2');
                     }
-                    // 5. "一" before non-fourth tone becomes fourth tone, e.g. 一天
+                    // 5. "一" 在非四声前读四声, e.g. 一天
                     else if (nextTone != ' ' && !Punc.Contains(word[i + 1]))
                     {
                         finals[i] = ReplaceTone(finals[i], '4');
@@ -206,15 +277,15 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
             {
                 if (AllToneThree(finals))
                 {
-                    // Strategy: a 2+1 structure becomes 2+2+3; a 1+2 structure becomes 3+2+3
-                    // Since no precise word segmentation is available here, follow the simple Python logic
-                    // 2+1 is the more common priority (e.g. 蒙古包)
+                    // 策略：如果是 2+1 结构，变 2+2+3；如果是 1+2 结构，变 3+2+3
+                    // 这里由于暂无精确分词结构，参考 Python 逻辑简单拆分
+                    // 优先级 2+1 常用 (e.g. 蒙古包)
                     finals[0] = ReplaceTone(finals[0], '2');
                     finals[1] = ReplaceTone(finals[1], '2');
                 }
                 else
                 {
-                    // Partial sandhi
+                    // 局部变调
                     if (GetTone(finals[0]) == '3' && GetTone(finals[1]) == '3')
                         finals[0] = ReplaceTone(finals[0], '2');
                     else if (GetTone(finals[1]) == '3' && GetTone(finals[2]) == '3')
@@ -223,11 +294,21 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
             }
             else if (word.Length == 4)
             {
-                // Four-character words are usually split as 2+2
+                // 四字词通常拆分为 2+2，随后再检查中间 (1, 2) 对以覆盖 一举两得/不可理喻/无理取闹
                 if (GetTone(finals[0]) == '3' && GetTone(finals[1]) == '3')
                     finals[0] = ReplaceTone(finals[0], '2');
                 if (GetTone(finals[2]) == '3' && GetTone(finals[3]) == '3')
                     finals[2] = ReplaceTone(finals[2], '2');
+                if (GetTone(finals[1]) == '3' && GetTone(finals[2]) == '3')
+                    finals[1] = ReplaceTone(finals[1], '2');
+            }
+            else if (word.Length >= 5)
+            {
+                for (int i = 0; i < finals.Count - 1; i++)
+                {
+                    if (GetTone(finals[i]) == '3' && GetTone(finals[i + 1]) == '3')
+                        finals[i] = ReplaceTone(finals[i], '2');
+                }
             }
             return finals;
         }
@@ -243,7 +324,7 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
 
         private string ReplaceTone(string pinyin, char newTone)
         {
-            if (string.IsNullOrEmpty(pinyin)) return pinyin;
+            if (string.IsNullOrEmpty(pinyin) || pinyin == "SP") return pinyin;
             if (char.IsDigit(pinyin[^1]))
                 return pinyin[..^1] + newTone;
             return pinyin + newTone;
@@ -253,6 +334,15 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
 
         public List<(string word, string pos)> PreMergeForModify(List<(string word, string pos)> segments)
         {
+            var wrapped = segments
+                .Select(s => new ToneSandhiSegment(s.word, s.pos, new List<string>(), isCustom: false, isPunctuation: IsPunctuationOrSeparator(s.word)))
+                .ToList();
+            var merged = PreMergeForModify(wrapped);
+            return merged.Select(s => (s.Word, s.Pos)).ToList();
+        }
+
+        public List<ToneSandhiSegment> PreMergeForModify(List<ToneSandhiSegment> segments)
+        {
             segments = MergeBu(segments);
             segments = MergeYi(segments);
             segments = MergeReduplication(segments);
@@ -261,14 +351,51 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
             return segments;
         }
 
-        private List<(string word, string pos)> MergeBu(List<(string word, string pos)> segments)
+        private static bool IsMergeBoundary(ToneSandhiSegment seg)
         {
-            var result = new List<(string word, string pos)>();
+            if (seg.IsPunctuation || seg.IsCustom || IsPunctuationOrSeparator(seg.Word))
+                return true;
+            if (seg.Pinyins.Count > 0 && seg.Pinyins.Contains("SP"))
+                return true;
+            return false;
+        }
+
+        private static ToneSandhiSegment CombineSegments(ToneSandhiSegment first, ToneSandhiSegment second, string pos)
+        {
+            var pinyins = new List<string>(first.Pinyins.Count + second.Pinyins.Count);
+            pinyins.AddRange(first.Pinyins);
+            pinyins.AddRange(second.Pinyins);
+            return new ToneSandhiSegment(first.Word + second.Word, pos, pinyins, isCustom: false, isPunctuation: false);
+        }
+
+        private static ToneSandhiSegment CombineSegments(ToneSandhiSegment first, ToneSandhiSegment middle, ToneSandhiSegment third, string pos)
+        {
+            var pinyins = new List<string>(first.Pinyins.Count + middle.Pinyins.Count + third.Pinyins.Count);
+            pinyins.AddRange(first.Pinyins);
+            pinyins.AddRange(middle.Pinyins);
+            pinyins.AddRange(third.Pinyins);
+            return new ToneSandhiSegment(first.Word + middle.Word + third.Word, pos, pinyins, isCustom: false, isPunctuation: false);
+        }
+
+        private List<ToneSandhiSegment> MergeBu(List<ToneSandhiSegment> segments)
+        {
+            var result = new List<ToneSandhiSegment>();
             for (int i = 0; i < segments.Count; i++)
             {
-                if (segments[i].word == "不" && i + 1 < segments.Count)
+                // X + 不 + X -> X不X (e.g. 吃不吃, 好不好)
+                if (result.Count > 0 && segments[i].Word == "不" && i + 1 < segments.Count &&
+                    !IsMergeBoundary(result[^1]) && !IsMergeBoundary(segments[i]) && !IsMergeBoundary(segments[i + 1]) &&
+                    result[^1].Word.Length == 1 && result[^1].Word == segments[i + 1].Word &&
+                    result[^1].Word != "不" && IsVerbOrAdjectivePos(result[^1].Pos))
                 {
-                    result.Add((segments[i].word + segments[i + 1].word, segments[i + 1].pos));
+                    var last = result[^1];
+                    result[^1] = CombineSegments(last, segments[i], segments[i + 1], last.Pos);
+                    i++;
+                }
+                else if (segments[i].Word == "不" && i + 1 < segments.Count &&
+                    !IsMergeBoundary(segments[i]) && !IsMergeBoundary(segments[i + 1]))
+                {
+                    result.Add(CombineSegments(segments[i], segments[i + 1], segments[i + 1].Pos));
                     i++;
                 }
                 else
@@ -279,42 +406,92 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
             return result;
         }
 
-        private List<(string word, string pos)> MergeYi(List<(string word, string pos)> segments)
+        private static bool CanMergeNumeralPrefixWithYi(ToneSandhiSegment prefix, ToneSandhiSegment yiSegment)
         {
-            var result = new List<(string word, string pos)>();
+            if (IsMergeBoundary(prefix) || IsMergeBoundary(yiSegment))
+                return false;
+            if (string.IsNullOrEmpty(prefix.Word) || string.IsNullOrEmpty(yiSegment.Word) || yiSegment.Word[0] != '一')
+                return false;
+            if (yiSegment.Word.Length >= 2 && "百千万亿".Contains(yiSegment.Word[1]))
+                return false;
+
+            if (prefix.Word.All(IsChineseNumeral))
+            {
+                char last = prefix.Word[^1];
+                if (last == '十' || last == '零' || last == '〇')
+                    return true;
+            }
+
+            if (yiSegment.Word == "一年" && prefix.Word.All(IsChineseSerialDigit))
+                return true;
+
+            return false;
+        }
+
+        private List<ToneSandhiSegment> MergeYi(List<ToneSandhiSegment> segments)
+        {
+            var result = new List<ToneSandhiSegment>();
             for (int i = 0; i < segments.Count; i++)
             {
+                // 第 + 一 -> 第一（避免拆分后的序数词 "一" 向右合并并破坏 第一 豁免）
+                if (result.Count > 0 && segments[i].Word == "一" && result[^1].Word == "第")
+                {
+                    if (!IsMergeBoundary(result[^1]) && !IsMergeBoundary(segments[i]))
+                    {
+                        var last = result[^1];
+                        result[^1] = CombineSegments(last, segments[i], last.Pos);
+                    }
+                    else
+                    {
+                        result.Add(segments[i]);
+                    }
+                }
                 // V + 一 + V -> V一V
-                if (i > 0 && segments[i].word == "一" && i + 1 < segments.Count &&
-                    segments[i - 1].word == segments[i + 1].word && segments[i - 1].pos.StartsWith("v"))
+                else if (result.Count > 0 && segments[i].Word == "一" && i + 1 < segments.Count &&
+                    !IsMergeBoundary(result[^1]) && !IsMergeBoundary(segments[i]) && !IsMergeBoundary(segments[i + 1]) &&
+                    result[^1].Word == segments[i + 1].Word && result[^1].Pos.StartsWith("v"))
                 {
                     var last = result[^1];
-                    result[^1] = (last.word + "一" + segments[i + 1].word, last.pos);
-                    i++;
-                }
-                // 一 + X -> 一X (e.g. 一些, 一个)
-                else if (segments[i].word == "一" && i + 1 < segments.Count)
-                {
-                    result.Add((segments[i].word + segments[i + 1].word, segments[i + 1].pos));
+                    result[^1] = CombineSegments(last, segments[i], segments[i + 1], last.Pos);
                     i++;
                 }
                 else
                 {
-                    result.Add(segments[i]);
+                    var curr = segments[i];
+                    // 一 + X -> 一X (e.g. 一些, 一个)
+                    if (curr.Word == "一" && i + 1 < segments.Count &&
+                        !IsMergeBoundary(curr) && !IsMergeBoundary(segments[i + 1]))
+                    {
+                        curr = CombineSegments(curr, segments[i + 1], segments[i + 1].Pos);
+                        i++;
+                    }
+
+                    // 复合数词/年份前缀 + 一 / 一X -> 合并，保留 "一" 的复合数词/年份上下文
+                    if (result.Count > 0 && CanMergeNumeralPrefixWithYi(result[^1], curr))
+                    {
+                        var last = result[^1];
+                        result[^1] = CombineSegments(last, curr, curr.Pos);
+                    }
+                    else
+                    {
+                        result.Add(curr);
+                    }
                 }
             }
             return result;
         }
 
-        private List<(string word, string pos)> MergeReduplication(List<(string word, string pos)> segments)
+        private List<ToneSandhiSegment> MergeReduplication(List<ToneSandhiSegment> segments)
         {
-            var result = new List<(string word, string pos)>();
+            var result = new List<ToneSandhiSegment>();
             for (int i = 0; i < segments.Count; i++)
             {
-                if (result.Count > 0 && segments[i].word == result[^1].word)
+                if (result.Count > 0 &&
+                    !IsMergeBoundary(result[^1]) && !IsMergeBoundary(segments[i]) &&
+                    segments[i].Word == result[^1].Word)
                 {
                     var last = result[^1];
-                    result[^1] = (last.word + segments[i].word, last.pos);
+                    result[^1] = CombineSegments(last, segments[i], last.Pos);
                 }
                 else
                 {
@@ -324,23 +501,56 @@ namespace SolTTS.Core.Frontend.G2P.Chinese
             return result;
         }
 
-        private List<(string word, string pos)> MergeContinuousThreeTones(List<(string word, string pos)> segments)
+        private bool IsMergeableThreeToneSegment(ToneSandhiSegment seg)
         {
-            // Simple implementation: merge consecutive two-character third-tone words.
-            // Note: this requires pinyin, which may not be known yet at the PreMerge stage.
-            // So the recommended flow in ChineseG2P.Process is: get initial pinyin, then PreMerge, then apply sandhi.
-            return segments;
+            if (IsMergeBoundary(seg))
+                return false;
+            if (seg.Pinyins.Count == 0 || seg.Pinyins.Count != seg.Word.Length)
+                return false;
+            if (IsReduplication(seg.Word) || MustNotNeuralToneWords.Contains(seg.Word))
+                return false;
+            return AllToneThree(seg.Pinyins);
         }
 
-        private List<(string word, string pos)> MergeEr(List<(string word, string pos)> segments)
+        private List<ToneSandhiSegment> MergeContinuousThreeTones(List<ToneSandhiSegment> segments)
         {
-            var result = new List<(string word, string pos)>();
+            const int maxThreeSandhiLength = 4;
+            var result = new List<ToneSandhiSegment>();
+            for (int i = 0; i < segments.Count; i++)
+            {
+                var curr = segments[i];
+                if (result.Count > 0 &&
+                    IsMergeableThreeToneSegment(result[^1]) &&
+                    IsMergeableThreeToneSegment(curr))
+                {
+                    int combinedLength = result[^1].Word.Length + curr.Word.Length;
+                    bool shouldSplitForNext = combinedLength == maxThreeSandhiLength &&
+                        i + 1 < segments.Count &&
+                        IsMergeableThreeToneSegment(segments[i + 1]) &&
+                        curr.Word.Length + segments[i + 1].Word.Length <= maxThreeSandhiLength;
+
+                    if (combinedLength <= maxThreeSandhiLength && !shouldSplitForNext)
+                    {
+                        var last = result[^1];
+                        result[^1] = CombineSegments(last, curr, last.Pos);
+                        continue;
+                    }
+                }
+                result.Add(curr);
+            }
+            return result;
+        }
+
+        private List<ToneSandhiSegment> MergeEr(List<ToneSandhiSegment> segments)
+        {
+            var result = new List<ToneSandhiSegment>();
             foreach (var seg in segments)
             {
-                if (result.Count > 0 && seg.word == "儿" && result[^1].word != "#")
+                if (result.Count > 0 && seg.Word == "儿" && result[^1].Word != "#" &&
+                    !IsMergeBoundary(result[^1]) && !IsMergeBoundary(seg))
                 {
                     var last = result[^1];
-                    result[^1] = (last.word + seg.word, last.pos);
+                    result[^1] = CombineSegments(last, seg, last.Pos);
                 }
                 else
                 {

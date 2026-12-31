@@ -93,15 +93,12 @@ namespace SolTTS.Core.Core
             if (string.IsNullOrEmpty(AudioPath))
                 return "";
 
-            // 1. Return absolute paths directly
-            if (Path.IsPathRooted(AudioPath))
-                return AudioPath;
+            // Reject absolute paths and traversal segments: reference audio must stay inside
+            // {avatarsDir}/{avatarId}/references.
+            if (Path.IsPathRooted(AudioPath) || ResourcePathSecurity.IsRootedOrDriveQualified(AudioPath)
+                || ResourcePathSecurity.HasTraversalSegment(AudioPath) || ResourcePathSecurity.ContainsNullChar(AudioPath))
+                return "";
 
-            // 2. Check whether it is already a reachable path relative to the current directory
-            if (File.Exists(AudioPath))
-                return Path.GetFullPath(AudioPath);
-
-            // 3. Default behavior: join {avatarsDir}/{avatarId}/references/{AudioPath}
             return Path.Combine(avatarsDir, avatarId, "references", AudioPath);
         }
     }

@@ -22,6 +22,19 @@ namespace SolTTS.Core.Core
         private static readonly object _lock = new();
         private static bool _registered;
         private static string? _libraryPath;
+        private static string? _lastError;
+
+        /// <summary>Last registration/device error message (diagnostics).</summary>
+        public static string? LastError
+        {
+            get { lock (_lock) return _lastError; }
+        }
+
+        /// <summary>Resolved/loaded ggml library path, when registered.</summary>
+        public static string? LibraryPath
+        {
+            get { lock (_lock) return _libraryPath; }
+        }
 
         /// <summary>
         /// Whether registration has succeeded (or been attempted).
@@ -45,17 +58,20 @@ namespace SolTTS.Core.Core
                     string path = libraryPath ?? ResolveDefaultLibraryPath();
                     if (!File.Exists(path))
                     {
+                        _lastError = $"ggml library not found: {path}";
                         return false;
                     }
 
                     OrtEnv.Instance().RegisterExecutionProviderLibrary("ggml", path);
                     _libraryPath = path;
                     _registered = true;
+                    _lastError = null;
                     return true;
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // Registration failed (missing Vulkan runtime, ORT version mismatch, etc.) — degrade silently; callers use CPU.
+                    _lastError = ex.Message;
+                    Console.WriteLine($"[GgmlEP] Registration failed, falling back to CPU: {ex.Message}");
                     return false;
                 }
             }
@@ -66,20 +82,27 @@ namespace SolTTS.Core.Core
         /// </summary>
         public static IReadOnlyList<OrtEpDevice> GetDevices()
         {
-            if (!_registered) return System.Array.Empty<OrtEpDevice>();
-            try
+            lock (_lock)
             {
-                var devices = new List<OrtEpDevice>();
-                foreach (var d in OrtEnv.Instance().GetEpDevices())
+                if (!_registered) return System.Array.Empty<OrtEpDevice>();
+                try
                 {
-                    if (string.Equals(d.EpName, "ggml", System.StringComparison.OrdinalIgnoreCase))
-                        devices.Add(d);
+                    var devices = new List<OrtEpDevice>();
+                    foreach (var d in OrtEnv.Instance().GetEpDevices())
+                    {
+                        if (string.Equals(d.EpName, "ggml", System.StringComparison.OrdinalIgnoreCase))
+                            devices.Add(d);
+                    }
+                    if (devices.Count == 0)
+                        _lastError = "ggml EP registered but no ggml device was reported";
+                    return devices;
                 }
-                return devices;
-            }
-            catch
-            {
-                return System.Array.Empty<OrtEpDevice>();
+                catch (Exception ex)
+                {
+                    _lastError = ex.Message;
+                    Console.WriteLine($"[GgmlEP] Device query failed: {ex.Message}");
+                    return System.Array.Empty<OrtEpDevice>();
+                }
             }
         }
 
@@ -114,8 +137,10 @@ namespace SolTTS.Core.Core
                 so.ExecutionMode = ExecutionMode.ORT_SEQUENTIAL;
                 return so;
             }
-            catch
+            catch (Exception ex)
             {
+                lock (_lock) { _lastError = ex.Message; }
+                Console.WriteLine($"[GgmlEP] SessionOptions creation failed, falling back to CPU: {ex.Message}");
                 return null;
             }
         }

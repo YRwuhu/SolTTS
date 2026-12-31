@@ -1,10 +1,13 @@
 using System.Net;
 using System.Text.Json;
+using SolTTS.Core.Core;
 
 namespace SolTTS.Web.Middleware
 {
     /// <summary>
-    /// TTS exception-handling middleware; maps language-restriction and similar exceptions from the core layer to HTTP 400.
+    /// Maps core-layer exceptions to deterministic HTTP status codes:
+    /// validation -> 400, queue full -> 429, queue timeout/engine state -> 503, unexpected -> 500.
+    /// Internal details are never leaked for 500 responses.
     /// </summary>
     public class TtsExceptionMiddleware
     {
@@ -23,40 +26,108 @@ namespace SolTTS.Web.Middleware
             {
                 await _next(context);
             }
-            catch (InvalidOperationException ex)
-            {
-                // Language-restriction exception thrown by MixedLanguageG2P in the core layer
-                _logger.LogWarning($"[SolTTS.Web] InvalidOperation: {ex.Message}");
-                await HandleExceptionAsync(context, ex, HttpStatusCode.BadRequest);
-            }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "[SolTTS.Web] Unhandled Exception");
-                await HandleExceptionAsync(context, ex, HttpStatusCode.InternalServerError);
+                await HandleExceptionAsync(context, ex);
             }
         }
 
-        private async Task HandleExceptionAsync(HttpContext context, Exception exception, HttpStatusCode code)
+        private async Task HandleExceptionAsync(HttpContext context, Exception exception)
         {
-            // Once a streaming response has started writing (headers sent), the status code and Content-Type can no longer change.
-            // In that case we can only abort the connection so the client sees a truncated response, rather than throwing a secondary "Headers are read-only" exception.
+            HttpStatusCode code;
+            string message;
+            string? retryAfter = null;
+
+            switch (exception)
+            {
+                case OperationCanceledException:
+                    code = (HttpStatusCode)499;
+                    message = "Request cancelled.";
+                    break;
+                case TtsQueueFullException queueFull:
+                    code = HttpStatusCode.TooManyRequests;
+                    message = "Engine pool is busy; please retry later.";
+                    retryAfter = queueFull.RetryAfterSeconds.ToString();
+                    _logger.LogWarning("[SolTTS.Web] Queue full: {Message}", queueFull.Message);
+                    break;
+                case TtsQueueTimeoutException timeout:
+                    code = HttpStatusCode.ServiceUnavailable;
+                    message = "Timed out waiting for an available engine.";
+                    retryAfter = "1";
+                    _logger.LogWarning("[SolTTS.Web] Queue timeout: {Message}", timeout.Message);
+                    break;
+                case TtsValidationException validation:
+                    code = HttpStatusCode.BadRequest;
+                    message = validation.Message;
+                    _logger.LogWarning("[SolTTS.Web] Validation: {Message}", validation.Message);
+                    break;
+                case ArgumentException argument:
+                    code = HttpStatusCode.BadRequest;
+                    message = argument.Message;
+                    _logger.LogWarning("[SolTTS.Web] Invalid argument: {Message}", argument.Message);
+                    break;
+                case ObjectDisposedException:
+                    code = HttpStatusCode.ServiceUnavailable;
+                    message = "Engine is shutting down or not ready.";
+                    _logger.LogWarning("[SolTTS.Web] Engine disposed during request");
+                    break;
+                case InvalidOperationException invalid:
+                    code = HttpStatusCode.ServiceUnavailable;
+                    message = "Engine is not in a valid state to process this request.";
+                    _logger.LogWarning("[SolTTS.Web] Engine state error: {Message}", invalid.Message);
+                    break;
+                default:
+                    code = HttpStatusCode.InternalServerError;
+                    message = "Internal server error.";
+                    _logger.LogError(exception, "[SolTTS.Web] Unhandled Exception");
+                    break;
+            }
+
             if (context.Response.HasStarted)
             {
-                _logger.LogWarning(
-                    $"[SolTTS.Web] Response already started; cannot write error body ({code}): {exception.Message}. Aborting the connection.");
+                _logger.LogWarning("[SolTTS.Web] Response already started; cannot write error body ({Code}): {Message}. Aborting connection.",
+                    (int)code, exception.Message);
                 context.Abort();
                 return;
             }
 
-            context.Response.ContentType = "application/json";
+            bool isOpenAi = context.Request.Path.Value?.StartsWith("/v1/", StringComparison.OrdinalIgnoreCase) == true;
             context.Response.StatusCode = (int)code;
+            context.Response.ContentType = "application/json; charset=utf-8";
+            if (retryAfter != null)
+                context.Response.Headers["Retry-After"] = retryAfter;
 
-            var result = JsonSerializer.Serialize(new
+            string result;
+            if (isOpenAi)
             {
-                success = false,
-                message = exception.Message,
-                type = exception.GetType().Name
-            });
+                var type = code switch
+                {
+                    HttpStatusCode.BadRequest => "invalid_request_error",
+                    HttpStatusCode.TooManyRequests => "rate_limit_error",
+                    HttpStatusCode.ServiceUnavailable => "server_error",
+                    _ => "server_error"
+                };
+                result = JsonSerializer.Serialize(new
+                {
+                    error = new
+                    {
+                        message,
+                        type,
+                        param = (string?)null,
+                        code = ((int)code).ToString()
+                    }
+                });
+            }
+            else
+            {
+                result = JsonSerializer.Serialize(new
+                {
+                    success = false,
+                    error = message,
+                    message,
+                    type = exception.GetType().Name
+                });
+            }
 
             await context.Response.WriteAsync(result);
         }

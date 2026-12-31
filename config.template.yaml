@@ -110,6 +110,33 @@ UseEmotionProsodyPresets: false
 PoolCapacity: 1
 # Reuse memory: when enabled, different sessions share model instances to save memory
 ReuseMemory: true
+# Optional bounded wait queue for engine leases across pooled instances:
+# MaxQueueDepth: 0 = unbounded wait queue (default, backwards compatible). When > 0, a full queue returns HTTP 429.
+MaxQueueDepth: 0
+# QueueTimeoutMs: 0 = wait indefinitely. > 0 returns HTTP 503 after the timeout.
+QueueTimeoutMs: 0
+# Retry-After value (seconds) advertised on HTTP 429 responses.
+QueueRetryAfterSeconds: 1
+# Maximum consecutive High-priority (streaming) grants before a Normal waiter gets a turn.
+MaxConsecutiveHighPriorityLeases: 4
+# MaxHighQueueDepth / MaxNormalQueueDepth: optional explicit lane caps (null = derived from MaxQueueDepth).
+# MaxHighQueueDepth:
+# MaxNormalQueueDepth:
+
+# Max concurrent BERT ONNX inference sessions across pooled engines (0 = automatic/conservative 1).
+BertMaxConcurrency: 0
+# Max items processed concurrently by one SDK batch API call (0 = PoolCapacity).
+MaxBatchConcurrency: 0
+
+# Sentence boundary audio processing: silence between sentences (ms, 0-5000) and fade window (ms, 0-200).
+# Default 0/0 preserves legacy passthrough output; upstream recommends 200/10.
+SentencePauseMs: 0
+BoundaryFadeMs: 0
+
+# Quality guard: conservative detection of token loops and silent/noisy audio chunks.
+# Default false only logs warnings; true allows token-generation retries (up to QualityGuardMaxRetries).
+QualityGuardAutoRetry: false
+QualityGuardMaxRetries: 1
 
 # --- Synthesis parameter defaults ---
 Speed: 1.0                       # Speaking rate (0.5 - 2.0)
@@ -130,6 +157,18 @@ LockFreeBufferSize: 2097152
 
 # Debug mode: detailed engine logs on the console when enabled
 DebugMode: false
+
+# --- Server security (optional) ---
+# API keys can also be supplied through environment variables (they take precedence):
+# SOLTTS_API_KEY, SOLTTS_ADMIN_API_KEY, SOLTTS_OPENAI_API_KEY.
+TtsApiKey:
+AdminApiKey:
+OpenAIApiKey:
+# Trust X-Forwarded-For / X-Real-IP only when behind a trusted reverse proxy.
+TrustForwardedHeaders: false
+# Maximum concurrent streaming sessions and their idle TTL.
+MaxStreamSessions: 256
+StreamSessionTtlSeconds: 300
 
 # --- Inference quality control (hallucination filtering and automatic retries) ---
 Inference:

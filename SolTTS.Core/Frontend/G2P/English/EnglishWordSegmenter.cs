@@ -6,8 +6,8 @@ using System.Linq;
 namespace SolTTS.Core.Frontend.G2P.English
 {
     /// <summary>
-    /// English word segmenter that splits long words into independent words (e.g. waterfall -> water + fall).
-    /// Assists OOV pronunciation handling.
+    /// 英文单词分割器，用于将长单词拆分为各独立词 (如 waterfall -> water + fall)。
+    /// 辅助处理 OOV 发音。
     /// </summary>
     public class EnglishWordSegmenter
     {

@@ -3,7 +3,9 @@
 # SolTTS resource and release packaging script (Linux & macOS)
 # Automatically detects available publish-* directories and packages them
 
-VERSION="v1.2.2"
+VERSION="v$(tr -d '[:space:]' < VERSION)"
+
+[ "$VERSION" = "v" ] && VERSION="v1.5.0"
 RELEASE_DIR="releases"
 
 mkdir -p "$RELEASE_DIR"

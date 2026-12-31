@@ -28,8 +28,7 @@ const Converter = {
         });
         document.getElementById('fp-up').addEventListener('click', () => {
              if (this.fpCurrentDir) {
-                 const separator = this.fpCurrentDir.includes('\\') ? '\\' : '/';
-                 const parent = this.fpCurrentDir.split(/[\/\\]/).slice(0, -1).join(separator) || separator;
+                 const parent = this.fpCurrentDir.split('/').slice(0, -1).join('/');
                  this.browseDir(parent);
              }
         });
@@ -41,9 +40,18 @@ const Converter = {
         try {
             const r = await fetch('/api/tts/converter/status');
             const data = await r.json();
-            if (data.available) el.innerHTML = `<span style="color:#22c55e">${t('✓ Python environment ready ({path})', { path: data.pythonPath })}</span>`;
-            else el.innerHTML = `<span style="color:#ef4444">${t('⚠ Conversion environment incomplete')}<br/>Python: ${data.pythonPath}<br/>Script: ${data.scriptPath}</span>`;
-        } catch (e) { el.innerHTML = `<span style="color:#f59e0b">${t('⚠ Environment check request failed: {message}', { message: e.message })}</span>`; }
+            App.clear(el);
+            if (data.available) {
+                el.appendChild(App.el('span', { style: { color: '#22c55e' }, text: t('✓ Python environment ready') }));
+            } else {
+                el.appendChild(App.el('span', { style: { color: '#ef4444' }, text: t('⚠ Conversion environment incomplete') }));
+                el.appendChild(App.el('br'));
+                el.appendChild(App.el('span', { text: `Python: ${data.pythonAvailable ? '✓' : '✗'} · Script: ${data.scriptPresent ? '✓' : '✗'} · Templates: ${data.templatesPresent ? '✓' : '✗'}` }));
+            }
+        } catch (e) {
+            App.clear(el);
+            el.appendChild(App.el('span', { style: { color: '#f59e0b' }, text: t('⚠ Environment check request failed: {message}', { message: e.message }) }));
+        }
     },
 
     openFilePicker(pattern, callback) {
@@ -59,41 +67,32 @@ const Converter = {
 
     async browseDir(path) {
         const list = document.getElementById('fp-list');
-        const driveList = document.getElementById('fp-drives');
-        list.innerHTML = `<div class="loading">${t('Loading...')}</div>`;
-        
+        App.clear(list);
+        list.appendChild(App.el('div', { class: 'loading', text: t('Loading...') }));
+
         try {
             const queryObj = {};
             if (path) queryObj.path = path;
             if (this.fpPattern) queryObj.pattern = this.fpPattern;
             const query = new URLSearchParams(queryObj).toString();
-            
+
             const r = await fetch(`/api/tts/fs/browse${query ? '?' + query : ''}`);
             const data = await r.json();
 
-            this.fpCurrentDir = data.current;
-            document.getElementById('fp-current-path').textContent = data.current;
+            this.fpCurrentDir = data.current || '';
+            document.getElementById('fp-current-path').textContent = data.current || '/';
 
-            // Drives
-            if (data.drives) {
-                driveList.innerHTML = data.drives.map(d => `<button class="text-btn drive-btn ${data.current.startsWith(d)?'active':''}" onclick="Converter.browseDir('${d.replace(/\\/g,'\\\\')}')">${d}</button>`).join('');
-            }
-
-            // Folders and Files
-            list.innerHTML = '';
+            App.clear(list);
             (data.entries || []).forEach(e => {
                 const item = document.createElement('div');
                 item.className = 'fp-item ' + (e.isDir ? 'dir' : 'file');
-                
-                // The backend does not provide fullPath; build it on the client
-                const separator = data.current.includes('\\') ? '\\' : '/';
-                const fullPath = data.current.replace(/[\/\\]$/, '') + separator + e.name;
 
-                item.innerHTML = `
-                    <span class="icon">${e.isDir ? '📁' : '📄'}</span>
-                    <span class="name">${e.name}</span>
-                    <span class="size">${e.isDir ? '' : (e.size / 1024 / 1024).toFixed(1) + ' MB'}</span>
-                `;
+                const current = data.current || '';
+                const fullPath = current ? `${current.replace(/[\/]$/, '')}/${e.name}` : e.name;
+
+                item.appendChild(App.el('span', { class: 'icon', text: e.isDir ? '📁' : '📄' }));
+                item.appendChild(App.el('span', { class: 'name', text: e.name }));
+                item.appendChild(App.el('span', { class: 'size', text: e.isDir ? '' : (e.size / 1024 / 1024).toFixed(1) + ' MB' }));
                 item.onclick = () => {
                     if (e.isDir) this.browseDir(fullPath);
                     else {
@@ -106,7 +105,11 @@ const Converter = {
                 };
                 list.appendChild(item);
             });
-        } catch (err) { console.error(err); list.innerHTML = `<div class="error">${t('Failed to load')}</div>`; }
+        } catch (err) {
+            console.error(err);
+            App.clear(list);
+            list.appendChild(App.el('div', { class: 'error', text: t('Failed to load') }));
+        }
     },
 
     async start() {
@@ -150,17 +153,14 @@ const Converter = {
                     }
 
                     if (type === 'log') {
-                        logEl.innerHTML += `<div>${data}</div>`;
+                        logEl.appendChild(App.el('div', { text: data }));
                     } else if (type === 'warn') {
-                        logEl.innerHTML += `<div class="log-warn">${data}</div>`;
+                        logEl.appendChild(App.el('div', { class: 'log-warn', text: data }));
                     } else if (type === 'error') {
-                        logEl.innerHTML += `<div class="log-err">${data}</div>`;
+                        logEl.appendChild(App.el('div', { class: 'log-err', text: data }));
                         App.showToast(t('Conversion failed'), 'error');
                     } else if (type === 'success') {
                         App.showToast(t('Model converted successfully'));
-                    } else if (type === 'refs_dir') {
-                        // The backend returns an absolute path; keep it so the folder can be opened later
-                        App.state.lastConverterRefsDir = data;
                     }
 
                     logEl.scrollTop = logEl.scrollHeight;
@@ -178,15 +178,6 @@ const Converter = {
 };
 
 // Global exports for inline onclick
-window.openConverterOutput = () => {
-    if (!App.state.lastConverterRefsDir) return App.showToast(t('Conversion directory not found'), 'error');
-    fetch('/api/tts/fs/open-folder', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: App.state.lastConverterRefsDir })
-    }).then(() => App.showToast(t('Opened directory: {path}', { path: App.state.lastConverterRefsDir })));
-};
-
 window.importReferenceAudio = async () => {
     const avatarId = document.getElementById('conv-avatar-id').value.trim();
     if (!avatarId) return App.showToast(t('Enter a voice ID'), 'error');

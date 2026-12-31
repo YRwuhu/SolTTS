@@ -8,7 +8,7 @@ using NAudio.Wave;
 
 namespace SolTTS.CLI
 {
-    class Program
+    public class Program
     {
         private static string? _currentAvatarId;
         private static string? _currentReferenceId;
@@ -18,14 +18,46 @@ namespace SolTTS.CLI
         private static string? _emotionId;
         private static float? _emotionAlpha;
         private static WasapiLowLatencyHelper? _latencyHelper;
+        private static bool _jsonOutput;
+        private static float? _speed;
+        private static float? _noiseScale;
+        private static float? _temperature;
+        private static int? _topK;
+        private static int? _chunkSize;
+        private static int? _sentencePauseMs;
+        private static int? _boundaryFadeMs;
+
+        private const int ExitOk = 0;
+        private const int ExitError = 1;
+        private const int ExitUsage = 2;
+        private const int ExitCancelled = 130;
+
+        private static void Info(string message)
+        {
+            if (_jsonOutput) Console.Error.WriteLine(message);
+            else Console.WriteLine(message);
+        }
+
+        private static float? ParseFloatOption(string value, string flag, out bool ok)
+        {
+            ok = float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float v);
+            return ok ? v : null;
+        }
+
+        private static int? ParseIntOption(string value, string flag, out bool ok)
+        {
+            ok = int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int v);
+            return ok ? v : null;
+        }
 
         [SupportedOSPlatform("windows")]
-        static async Task Main(string[] args)
+        public static async Task<int> Main(string[] args)
         {
             // Set console encoding to UTF-8 to support Chinese and Japanese input/output
             Console.InputEncoding = System.Text.Encoding.UTF8;
             Console.OutputEncoding = System.Text.Encoding.UTF8;
-            PrintBanner();
+            bool jsonRequested = args.Any(a => a.Equals("--json", StringComparison.OrdinalIgnoreCase));
+            if (!jsonRequested) PrintBanner();
 
             // Parse arguments
             string? configPath = null;
@@ -69,7 +101,7 @@ namespace SolTTS.CLI
                             if (value == null)
                             {
                                 if (i + 1 < args.Length && !args[i + 1].StartsWith("-")) value = args[++i];
-                                else { Console.WriteLine("Error: Missing value for config flag."); ShowUsage(); return; }
+                                else { Console.WriteLine("Error: Missing value for config flag."); ShowUsage(); return ExitUsage; }
                             }
                             configPath = value;
                             break;
@@ -80,7 +112,7 @@ namespace SolTTS.CLI
                             if (value == null)
                             {
                                 if (i + 1 < args.Length && !args[i + 1].StartsWith("-")) value = args[++i];
-                                else { Console.WriteLine("Error: Missing value for output flag."); ShowUsage(); return; }
+                                else { Console.WriteLine("Error: Missing value for output flag."); ShowUsage(); return ExitUsage; }
                             }
                             _outputPath = value.Trim('\"');
                             break;
@@ -95,23 +127,24 @@ namespace SolTTS.CLI
                             if (value == null)
                             {
                                 if (i + 1 < args.Length && !args[i + 1].StartsWith("-")) value = args[++i];
-                                else { Console.WriteLine("Error: Missing value for priority flag."); ShowUsage(); return; }
+                                else { Console.WriteLine("Error: Missing value for priority flag."); ShowUsage(); return ExitUsage; }
                             }
-                            if (int.TryParse(value, out int p)) _priorityMode = p;
+                            if (int.TryParse(value, out int p) && p >= 0 && p <= 2) _priorityMode = p;
+                            else { Console.WriteLine("Error: priority must be 0, 1 or 2."); ShowUsage(); return ExitUsage; }
                             break;
 
                         case "-h":
                         case "--help":
                         case "/?":
                             ShowUsage();
-                            return;
+                            return ExitOk;
 
                         case "-L":
                         case "--langs":
                             if (value == null)
                             {
                                 if (i + 1 < args.Length && !args[i + 1].StartsWith("-")) value = args[++i];
-                                else { Console.WriteLine("Error: Missing value for langs flag."); ShowUsage(); return; }
+                                else { Console.WriteLine("Error: Missing value for langs flag."); ShowUsage(); return ExitUsage; }
                             }
                             langsOverride = value.Split(',').Select(s => s.Trim()).ToList();
                             break;
@@ -125,13 +158,13 @@ namespace SolTTS.CLI
                             if (value == null)
                             {
                                 if (i + 1 < args.Length && !args[i + 1].StartsWith("-")) value = args[++i];
-                                else { Console.WriteLine("Error: Missing value for emotion flag."); ShowUsage(); return; }
+                                else { Console.WriteLine("Error: Missing value for emotion flag."); ShowUsage(); return ExitUsage; }
                             }
                             if (!EmotionCatalog.TryParseBlend(value, out var parsedComps, out var canonicalEmotion, out var parseErr))
                             {
                                 Console.WriteLine($"Error: {parseErr ?? $"unknown emotion '{value}'"}. Known labels:");
                                 PrintEmotionChoices();
-                                return;
+                                return ExitUsage;
                             }
                             _emotionId = parsedComps.Count == 0 ? null : canonicalEmotion;
                             break;
@@ -141,15 +174,59 @@ namespace SolTTS.CLI
                             if (value == null)
                             {
                                 if (i + 1 < args.Length && !args[i + 1].StartsWith("-")) value = args[++i];
-                                else { Console.WriteLine("Error: Missing value for emotion-alpha flag."); ShowUsage(); return; }
+                                else { Console.WriteLine("Error: Missing value for emotion-alpha flag."); ShowUsage(); return ExitUsage; }
                             }
-                            if (float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float a)) _emotionAlpha = a;
+                            var alphaVal = ParseFloatOption(value, flag, out bool alphaOk);
+                            if (!alphaOk || alphaVal.Value < 0f || alphaVal.Value > TtsEngineV1.MaxEmotionAlpha) { Console.WriteLine($"Error: invalid emotion alpha '{value}'."); ShowUsage(); return ExitUsage; }
+                            _emotionAlpha = alphaVal;
+                            break;
+
+                        case "--json":
+                            _jsonOutput = true;
+                            break;
+
+                        case "--speed":
+                        case "--noise":
+                        case "--noise-scale":
+                        case "--temperature":
+                        case "--top-k":
+                        case "--chunk-size":
+                        case "--sentence-pause-ms":
+                        case "--boundary-fade-ms":
+                            if (value == null)
+                            {
+                                if (i + 1 < args.Length && !args[i + 1].StartsWith("-")) value = args[++i];
+                                else { Console.WriteLine($"Error: Missing value for {flag} flag."); ShowUsage(); return ExitUsage; }
+                            }
+                            if (flag is "--speed" or "--noise" or "--noise-scale" or "--temperature")
+                            {
+                                var fv = ParseFloatOption(value, flag, out bool fok);
+                                if (!fok) { Console.WriteLine($"Error: invalid number '{value}' for {flag}."); return ExitUsage; }
+                                switch (flag)
+                                {
+                                    case "--speed": _speed = fv; break;
+                                    case "--temperature": _temperature = fv; break;
+                                    default: _noiseScale = fv; break;
+                                }
+                            }
+                            else
+                            {
+                                var iv = ParseIntOption(value, flag, out bool iok);
+                                if (!iok) { Console.WriteLine($"Error: invalid integer '{value}' for {flag}."); return ExitUsage; }
+                                switch (flag)
+                                {
+                                    case "--top-k": _topK = iv; break;
+                                    case "--chunk-size": _chunkSize = iv; break;
+                                    case "--sentence-pause-ms": _sentencePauseMs = iv; break;
+                                    case "--boundary-fade-ms": _boundaryFadeMs = iv; break;
+                                }
+                            }
                             break;
 
                         default:
                             Console.WriteLine($"Error: Unknown flag '{flag}'");
                             ShowUsage();
-                            return;
+                            return ExitUsage;
                     }
                 }
                 else
@@ -158,14 +235,54 @@ namespace SolTTS.CLI
                 }
             }
 
-            var config = configPath != null ? TTSConfig.LoadOrCreate(configPath) : TTSConfig.Load();
-            if (forceDebug.HasValue) config.DebugMode = forceDebug.Value;
-            if (langsOverride != null) config.G2P.Languages = langsOverride;
-            Console.WriteLine($"Loading config from: {TTSConfig.LoadedPath}");
+            TTSConfig config;
+            try
+            {
+                config = configPath != null ? TTSConfig.LoadOrCreate(configPath) : TTSConfig.Load();
+                if (forceDebug.HasValue) config.DebugMode = forceDebug.Value;
+                if (langsOverride != null) config.G2P.Languages = langsOverride;
+                config.ValidateOrThrow();
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Error: failed to load configuration: {ex.Message}");
+                return ExitError;
+            }
+            Info($"Loading config from: {TTSConfig.LoadedPath}");
+
+            // Validate CLI numeric options against engine bounds before loading models.
+            try
+            {
+                var validation = new TtsOptions
+                {
+                    Speed = _speed ?? config.Speed,
+                    NoiseScale = _noiseScale ?? config.NoiseScale,
+                    Temperature = _temperature ?? config.Temperature,
+                    TopK = _topK ?? config.TopK,
+                    StreamingChunkSize = _chunkSize ?? config.StreamingChunkSize,
+                    SentencePauseMs = _sentencePauseMs,
+                    BoundaryFadeMs = _boundaryFadeMs
+                };
+                ValidateCliOptions(validation);
+            }
+            catch (ArgumentException ex)
+            {
+                Console.Error.WriteLine($"Error: {ex.Message}");
+                ShowUsage();
+                return ExitUsage;
+            }
 
             // Unless streaming was forced on the command line (-s), follow the configuration file
             if (!_streamingPlayback)
                 _streamingPlayback = config.StreamingMode;
+
+            using var cts = new CancellationTokenSource();
+            ConsoleCancelEventHandler cancelHandler = (_, e) =>
+            {
+                e.Cancel = true;
+                cts.Cancel();
+            };
+            Console.CancelKeyPress += cancelHandler;
 
             // Try to enable low-latency mode (Windows only)
             if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows))
@@ -177,35 +294,80 @@ namespace SolTTS.CLI
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[Wasapi] Failed to enable low-latency helper: {ex.Message}");
+                    Info($"[Wasapi] Failed to enable low-latency helper: {ex.Message}");
                 }
             }
 
-            using var sdk = new SolTtsSdk(config);
-
-            Console.WriteLine("Initializing SDK...");
-            var sw = Stopwatch.StartNew();
-            await sdk.InitializeAsync();
-            sw.Stop();
-            Console.WriteLine($"SDK Initialized in {sw.ElapsedMilliseconds}ms.");
-            Console.WriteLine($"Sampling Rate: {sdk.SamplingRate}Hz");
-            Console.WriteLine($"Available Avatars: {sdk.Avatars.Count}");
-
-            // Set default avatar
-            _currentAvatarId = config.DefaultAvatarId;
-
-            if (remainingArgs.Count > 0)
+            try
             {
-                // Simple one-shot mode
-                string text = string.Join(" ", remainingArgs);
-                await RunOneShot(sdk, text);
+                using var sdk = new SolTtsSdk(config);
+
+                Info("Initializing SDK...");
+                var sw = Stopwatch.StartNew();
+                await sdk.InitializeAsync(cts.Token);
+                sw.Stop();
+                Info($"SDK Initialized in {sw.ElapsedMilliseconds}ms.");
+                Info($"Sampling Rate: {sdk.SamplingRate}Hz");
+                Info($"Available Avatars: {sdk.Avatars.Count}");
+
+                // Set default avatar
+                _currentAvatarId = config.DefaultAvatarId;
+
+                if (remainingArgs.Count > 0)
+                {
+                    string text = string.Join(" ", remainingArgs);
+                    return await RunOneShot(sdk, text, cts.Token);
+                }
+                else
+                {
+                    ShowUsage();
+                    Info("\nEntering interactive mode...\n");
+                    return await RunInteractive(sdk, cts.Token);
+                }
             }
-            else
+            catch (OperationCanceledException)
             {
-                ShowUsage();
-                Console.WriteLine("\nEntering interactive mode...\n");
-                await RunInteractive(sdk);
+                Console.Error.WriteLine("Cancelled.");
+                return ExitCancelled;
             }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Error: {ex.Message}");
+                return ExitError;
+            }
+            finally
+            {
+                Console.CancelKeyPress -= cancelHandler;
+            }
+        }
+
+        static void ValidateCliOptions(TtsOptions o)
+        {
+            if (!float.IsFinite(o.Speed) || o.Speed < 0.5f || o.Speed > 2.0f) throw new ArgumentException("speed must be between 0.5 and 2.0.");
+            if (!float.IsFinite(o.NoiseScale) || o.NoiseScale < 0f || o.NoiseScale > 1.5f) throw new ArgumentException("noiseScale must be between 0 and 1.5.");
+            if (!float.IsFinite(o.Temperature) || o.Temperature <= 0f || o.Temperature > 3f) throw new ArgumentException("temperature must be in (0, 3].");
+            if (o.TopK < 1 || o.TopK > 200) throw new ArgumentException("topK must be between 1 and 200.");
+            if (o.StreamingChunkSize < 1 || o.StreamingChunkSize > 400) throw new ArgumentException("chunkSize must be between 1 and 400.");
+            if (o.SentencePauseMs.HasValue && (o.SentencePauseMs.Value < 0 || o.SentencePauseMs.Value > 5000)) throw new ArgumentException("sentence-pause-ms must be between 0 and 5000.");
+            if (o.BoundaryFadeMs.HasValue && (o.BoundaryFadeMs.Value < 0 || o.BoundaryFadeMs.Value > 200)) throw new ArgumentException("boundary-fade-ms must be between 0 and 200.");
+        }
+
+        static TtsOptions BuildOptions(SolTtsSdk sdk)
+        {
+            return new TtsOptions
+            {
+                Speed = _speed ?? sdk.Config.Speed,
+                NoiseScale = _noiseScale ?? sdk.Config.NoiseScale,
+                Temperature = _temperature ?? sdk.Config.Temperature,
+                TopK = _topK ?? sdk.Config.TopK,
+                StreamingChunkSize = _chunkSize ?? sdk.Config.StreamingChunkSize,
+                VocoderRetriggerFactor = sdk.Config.VocoderRetriggerFactor,
+                G2PPriorityMode = _priorityMode,
+                EmotionId = _emotionId,
+                EmotionAlpha = _emotionAlpha,
+                SentencePauseMs = _sentencePauseMs,
+                BoundaryFadeMs = _boundaryFadeMs
+            };
         }
 
         static string GetDefaultOutputPath(string avatarId)
@@ -251,49 +413,94 @@ namespace SolTTS.CLI
             }
         }
 
-        static async Task RunOneShot(SolTtsSdk sdk, string text)
+        static async Task<int> RunOneShot(SolTtsSdk sdk, string text, CancellationToken cancellationToken)
         {
             try
             {
-                Console.WriteLine($"Synthesizing: {text}");
+                Info($"Synthesizing: {text}");
 
                 if (_streamingPlayback)
                 {
-                    await RunStreamingPlayback(sdk, text);
+                    await RunStreamingPlayback(sdk, text, cancellationToken);
+                    if (_jsonOutput)
+                    {
+                        string streamOut = GetEffectiveOutputPath(_outputPath, _currentAvatarId ?? "default");
+                        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+                        {
+                            ok = true,
+                            streaming = true,
+                            text,
+                            output = streamOut,
+                            sampleRate = sdk.SamplingRate
+                        }));
+                    }
+                    return ExitOk;
                 }
                 else
                 {
                     var sw = Stopwatch.StartNew();
-                    var options = new TtsOptions { G2PPriorityMode = _priorityMode, EmotionId = _emotionId, EmotionAlpha = _emotionAlpha };
-                    var result = await sdk.PredictAsync(text, options, _currentAvatarId, _currentReferenceId);
+                    var options = BuildOptions(sdk);
+                    var result = await sdk.PredictAsync(text, options, _currentAvatarId, _currentReferenceId, cancellationToken);
                     sw.Stop();
 
                     string fileName = GetEffectiveOutputPath(_outputPath, _currentAvatarId ?? "default");
                     EnsureDirectoryExists(fileName);
                     AudioHelper.SaveWav(fileName, result.Audio, sdk.SamplingRate);
-                    Console.WriteLine($"Saved to {fileName} (Time: {sw.ElapsedMilliseconds}ms)");
+                    if (_jsonOutput)
+                    {
+                        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+                        {
+                            ok = true,
+                            text,
+                            output = fileName,
+                            elapsedMs = sw.ElapsedMilliseconds,
+                            tokenCount = result.TokenCount,
+                            sampleRate = sdk.SamplingRate,
+                            audioDurationSec = Math.Round((double)result.Audio.Length / sdk.SamplingRate, 4)
+                        }));
+                    }
+                    else
+                    {
+                        Console.WriteLine($"Saved to {fileName} (Time: {sw.ElapsedMilliseconds}ms)");
+                    }
+                    return ExitOk;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                if (_jsonOutput)
+                    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { ok = false, cancelled = true, error = "Cancelled" }));
+                else
+                    Console.Error.WriteLine("Cancelled.");
+                return ExitCancelled;
             }
             catch (Exception ex)
             {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"\n[Error] Synthesis failed: {ex.Message}");
-                Console.ResetColor();
+                if (_jsonOutput)
+                    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { ok = false, error = ex.Message }));
+                else
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.WriteLine($"\n[Error] Synthesis failed: {ex.Message}");
+                    Console.ResetColor();
+                }
+                return ExitError;
             }
         }
 
-        static async Task RunInteractive(SolTtsSdk sdk)
+        static async Task<int> RunInteractive(SolTtsSdk sdk, CancellationToken cancellationToken)
         {
-            while (true)
+            while (!cancellationToken.IsCancellationRequested)
             {
                 Console.Write("Input > ");
                 string? input = Console.ReadLine()?.Trim();
+                if (input == null) break;
                 if (string.IsNullOrWhiteSpace(input)) continue;
 
                 if (input.StartsWith("/"))
                 {
                     if (input.ToLower() == "/exit")
-                        break;
+                        return ExitOk;
                     await HandleCommand(sdk, input);
                     continue;
                 }
@@ -303,31 +510,56 @@ namespace SolTTS.CLI
                 {
                     if (_streamingPlayback)
                     {
-                        await RunStreamingPlayback(sdk, input);
+                        await RunStreamingPlayback(sdk, input, cancellationToken);
                     }
                     else
                     {
                         var sw = Stopwatch.StartNew();
-                        var options = new TtsOptions { G2PPriorityMode = _priorityMode, EmotionId = _emotionId, EmotionAlpha = _emotionAlpha };
-                        var result = await sdk.PredictAsync(input, options, _currentAvatarId, _currentReferenceId);
+                        var options = BuildOptions(sdk);
+                        var result = await sdk.PredictAsync(input, options, _currentAvatarId, _currentReferenceId, cancellationToken);
                         sw.Stop();
 
                         string fileName = GetEffectiveOutputPath(_outputPath, _currentAvatarId ?? "default");
                         EnsureDirectoryExists(fileName);
                         AudioHelper.SaveWav(fileName, result.Audio, sdk.SamplingRate);
-                        Console.WriteLine($"Done in {sw.ElapsedMilliseconds}ms. Saved to {fileName}");
+                        if (_jsonOutput)
+                        {
+                            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+                            {
+                                ok = true,
+                                text = input,
+                                output = fileName,
+                                elapsedMs = sw.ElapsedMilliseconds,
+                                tokenCount = result.TokenCount,
+                                sampleRate = sdk.SamplingRate
+                            }));
+                        }
+                        else
+                        {
+                            Console.WriteLine($"Done in {sw.ElapsedMilliseconds}ms. Saved to {fileName}");
+                        }
                     }
+                }
+                catch (OperationCanceledException)
+                {
+                    return ExitCancelled;
                 }
                 catch (Exception ex)
                 {
-                    Console.ForegroundColor = ConsoleColor.Red;
-                    Console.WriteLine($"\n[Error] {ex.Message}");
-                    Console.ResetColor();
+                    if (_jsonOutput)
+                        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { ok = false, error = ex.Message }));
+                    else
+                    {
+                        Console.ForegroundColor = ConsoleColor.Red;
+                        Console.WriteLine($"\n[Error] {ex.Message}");
+                        Console.ResetColor();
+                    }
                 }
             }
+            return ExitOk;
         }
 
-        static async Task RunStreamingPlayback(SolTtsSdk sdk, string text)
+        static async Task RunStreamingPlayback(SolTtsSdk sdk, string text, CancellationToken cancellationToken = default)
         {
             Console.WriteLine("🎵 Streaming playback...");
             var sw = Stopwatch.StartNew();
@@ -369,14 +601,14 @@ namespace SolTTS.CLI
             }
 
             using var pipeline = new AudioPipeline(sdk.SamplingRate, 20, 20);
-            var options = new TtsOptions { G2PPriorityMode = _priorityMode, EmotionId = _emotionId, EmotionAlpha = _emotionAlpha };
+            var options = BuildOptions(sdk);
 
             int chunkCount = 0;
             bool playbackStarted = false;
             int preBufferChunks = sdk.Config.StreamingPreBufferChunks;
             var allAudio = new List<float>();
 
-            await foreach (var chunk in sdk.PredictStreamAsync(text, options, avatarId: _currentAvatarId, referenceId: _currentReferenceId))
+            await foreach (var chunk in sdk.PredictStreamAsync(text, options, avatarId: _currentAvatarId, referenceId: _currentReferenceId, cancellationToken: cancellationToken))
             {
                 chunkCount++;
                 int samples = chunk.Length;
@@ -855,7 +1087,7 @@ namespace SolTTS.CLI
 
         static void PrintBanner()
         {
-            var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.4.0";
+            var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.5.0";
             Console.ForegroundColor = ConsoleColor.Blue;
             Console.WriteLine(" ____        _     _____ _____ ____ ");
             Console.WriteLine("/ ___|  ___ | |   |_   _|_   _/ ___|");
@@ -881,6 +1113,14 @@ namespace SolTTS.CLI
             Console.WriteLine("  -e, --emotion <name>   Emotion guide (id or Chinese name; calm = no injection)");
             Console.WriteLine("  -a, --emotion-alpha <f> Emotion strength alpha (default: config EmotionAlpha, e.g. 0.3)");
             Console.WriteLine("  --debug              Enable detailed debug logging");
+            Console.WriteLine("  --json               Print machine-readable JSON result (one-shot / interactive)");
+            Console.WriteLine("  --speed <f>          Speech speed override (0.5 - 2.0)");
+            Console.WriteLine("  --noise <f>          Noise scale override (0 - 1.5)");
+            Console.WriteLine("  --temperature <f>    Sampling temperature override (0 - 3)");
+            Console.WriteLine("  --top-k <n>          Top-K override (1 - 200)");
+            Console.WriteLine("  --chunk-size <n>     Streaming chunk size override (1 - 400)");
+            Console.WriteLine("  --sentence-pause-ms <n>  Sentence boundary silence (0 - 5000)");
+            Console.WriteLine("  --boundary-fade-ms <n>   Boundary fade window (0 - 200)");
             Console.WriteLine("  -h, --help           Show this help information");
             Console.WriteLine("  --                   Treat all following arguments as text");
 
@@ -897,6 +1137,7 @@ namespace SolTTS.CLI
             Console.WriteLine("  /reload          Reload configuration and models");
             Console.WriteLine("  /help            Show this command list");
             Console.WriteLine("  /exit            Quit SolTTS CLI");
+            Console.WriteLine("\n[Exit Codes] 0 = success, 1 = runtime error, 2 = invalid arguments, 130 = cancelled");
             Console.WriteLine();
         }
     }

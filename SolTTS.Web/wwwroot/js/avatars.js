@@ -29,33 +29,29 @@ const Avatars = {
 
     renderList() {
         const body = document.getElementById('avatar-list-body');
+        App.clear(body);
         if (!Array.isArray(App.state.avatars)) {
-            body.innerHTML = `<tr><td colspan="4">${t('Invalid voice list format')}</td></tr>`;
+            const tr = App.el('tr', null, [App.el('td', { colspan: '4', text: t('Invalid voice list format') })]);
+            body.appendChild(tr);
             return;
         }
-        body.innerHTML = App.state.avatars.map(a => {
-            if (!a) return '';
+        for (const a of App.state.avatars) {
+            if (!a) continue;
             const id = App.getProp(a, 'id');
             const name = App.getProp(a, 'name');
             const refs = App.getProp(a, 'references') || [];
-            return `
-            <tr>
-                <td data-label="${t('ID')}"><code>${id}</code></td>
-                <td data-label="${t('Name')}"><strong>${name || t('Unnamed')}</strong></td>
-                <td data-label="${t('Reference Audio')}">${t('{count} refs', { count: refs.length })}</td>
-                <td data-label="${t('Actions')}">
-                    <button class="text-btn edit-btn" data-id="${id}">${t('Edit')}</button>
-                    <button class="danger-btn delete-btn" data-id="${id}">${t('Delete')}</button>
-                </td>
-            </tr>
-        `}).join('');
-
-        body.querySelectorAll('.edit-btn').forEach(btn => {
-            btn.addEventListener('click', () => this.openEditor(btn.dataset.id));
-        });
-        body.querySelectorAll('.delete-btn').forEach(btn => {
-            btn.addEventListener('click', () => this.delete(btn.dataset.id));
-        });
+            const editBtn = App.el('button', { class: 'text-btn edit-btn', 'data-id': id, text: t('Edit') });
+            const delBtn = App.el('button', { class: 'danger-btn delete-btn', 'data-id': id, text: t('Delete') });
+            editBtn.addEventListener('click', () => this.openEditor(id));
+            delBtn.addEventListener('click', () => this.delete(id));
+            const tr = App.el('tr', null, [
+                App.el('td', { 'data-label': t('ID') }, [App.el('code', { text: id })]),
+                App.el('td', { 'data-label': t('Name') }, [App.el('strong', { text: name || t('Unnamed') })]),
+                App.el('td', { 'data-label': t('Reference Audio'), text: t('{count} refs', { count: refs.length }) }),
+                App.el('td', { 'data-label': t('Actions') }, [editBtn, delBtn])
+            ]);
+            body.appendChild(tr);
+        }
     },
 
     async openEditor(avatarId = null) {
@@ -98,20 +94,23 @@ const Avatars = {
             const entries = await resp.json();
             const registeredIds = new Set(App.state.avatars.map(a => App.getProp(a, 'id')));
 
-            let options = isNew ? `<option value="">${t('— Select —')}</option>` : '';
+            const options = [];
+            if (isNew) options.push({ value: '', label: t('— Select —') });
             entries.forEach(e => {
                 if (isNew && registeredIds.has(e.id) && e.id !== currentId) return;
-                let label = e.id + (e.valid ? ' ✓' : (!e.hasModel ? t(' ⚠ Missing model') : t(' ⚠ Missing voice directory')));
-                options += `<option value="${e.id}"${e.id === currentId ? ' selected' : ''}>${label}</option>`;
+                const label = e.id + (e.valid ? ' ✓' : (!e.hasModel ? t(' ⚠ Missing model') : t(' ⚠ Missing voice directory')));
+                options.push({ value: e.id, label, selected: e.id === currentId });
             });
 
-            if (!isNew && currentId && !options.includes(`value="${currentId}"`)) {
-                options = `<option value="${currentId}" selected>${currentId}</option>` + options;
+            if (!isNew && currentId && !options.some(o => o.value === currentId)) {
+                options.unshift({ value: currentId, label: currentId, selected: true });
             }
-            idSelect.innerHTML = options;
+            App.setOptions(idSelect, options);
             idSelect.disabled = !isNew;
         } catch (err) {
-            idSelect.innerHTML = currentId ? `<option value="${currentId}" selected>${currentId}</option>` : `<option value="">${t('Load failed')}</option>`;
+            App.setOptions(idSelect, currentId
+                ? [{ value: currentId, label: currentId, selected: true }]
+                : [{ value: '', label: t('Load failed') }]);
         }
     },
 
@@ -120,7 +119,8 @@ const Avatars = {
         const refs = App.getProp(App.state.currentEditingAvatar, 'references') || [];
         const avatarId = document.getElementById('edit-avatar-id').value;
 
-        container.innerHTML = refs.map((r, idx) => {
+        App.clear(container);
+        refs.forEach((r, idx) => {
             const rid = App.getProp(r, 'id') || '';
             const rname = App.getProp(r, 'name') || '';
             const rlang = App.getProp(r, 'language') || '';
@@ -128,29 +128,38 @@ const Avatars = {
             const rtext = App.getProp(r, 'text') || '';
             const hintText = this.extractTextHint(rpath);
 
-            return `
-                <div class="reference-item" data-idx="${idx}">
-                    <div class="field-row">
-                        <div class="field"><label>ID</label><input type="text" value="${rid}" class="ref-id" placeholder="default"></div>
-                        <div class="field"><label>Name</label><input type="text" value="${rname}" class="ref-name" placeholder="Display name"></div>
-                        <div class="field">
-                            <label>Language</label>
-                            <select class="ref-lang styled-select">
-                                <option value="" ${rlang === '' ? 'selected' : ''}>${t('Auto / unspecified')}</option>
-                                <option value="zh" ${rlang === 'zh' ? 'selected' : ''}>${t('Chinese (zh)')}</option>
-                                <option value="en" ${rlang === 'en' ? 'selected' : ''}>${t('English (en)')}</option>
-                                <option value="ja" ${rlang === 'ja' ? 'selected' : ''}>${t('Japanese (ja)')}</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div class="field"><label>Audio File (AudioPath)</label>
-                        <select class="ref-path styled-select"><option value="${rpath}">${rpath || t('(Select file)')}</option></select>
-                        <div class="ref-path-hint" title="${t('Click to copy filename')}">${hintText}</div>
-                    </div>
-                    <div class="field"><label>Text (Text)</label><input type="text" value="${rtext}" class="ref-text"></div>
-                    <button type="button" class="danger-btn remove-ref-btn">${t('Remove')}</button>
-                </div>`;
-        }).join('');
+            const idInput = App.el('input', { type: 'text', class: 'ref-id', placeholder: 'default' });
+            idInput.value = rid;
+            const nameInput = App.el('input', { type: 'text', class: 'ref-name', placeholder: 'Display name' });
+            nameInput.value = rname;
+            const langSelect = App.el('select', { class: 'ref-lang styled-select' });
+            App.setOptions(langSelect, [
+                { value: '', label: t('Auto / unspecified'), selected: rlang === '' },
+                { value: 'zh', label: t('Chinese (zh)'), selected: rlang === 'zh' },
+                { value: 'en', label: t('English (en)'), selected: rlang === 'en' },
+                { value: 'ja', label: t('Japanese (ja)'), selected: rlang === 'ja' }
+            ]);
+            const pathSelect = App.el('select', { class: 'ref-path styled-select' });
+            App.setOptions(pathSelect, [{ value: rpath, label: rpath || t('(Select file)'), selected: true }]);
+            const hintEl = App.el('div', { class: 'ref-path-hint', title: t('Click to copy filename'), text: hintText });
+            const textInput = App.el('input', { type: 'text', class: 'ref-text' });
+            textInput.value = rtext;
+            const removeBtn = App.el('button', { type: 'button', class: 'danger-btn remove-ref-btn', text: t('Remove') });
+
+            const item = App.el('div', { class: 'reference-item', dataset: { idx: String(idx) } }, [
+                App.el('div', { class: 'field-row' }, [
+                    App.el('div', { class: 'field' }, [App.el('label', { text: 'ID' }), idInput]),
+                    App.el('div', { class: 'field' }, [App.el('label', { text: 'Name' }), nameInput]),
+                    App.el('div', { class: 'field' }, [App.el('label', { text: 'Language' }), langSelect])
+                ]),
+                App.el('div', { class: 'field' }, [
+                    App.el('label', { text: 'Audio File (AudioPath)' }), pathSelect, hintEl
+                ]),
+                App.el('div', { class: 'field' }, [App.el('label', { text: 'Text (Text)' }), textInput]),
+                removeBtn
+            ]);
+            container.appendChild(item);
+        });
 
         this.bindRefEvents(avatarId);
     },
@@ -163,7 +172,8 @@ const Avatars = {
                 .then(files => {
                     container.querySelectorAll('.ref-path').forEach(sel => {
                         const val = sel.value;
-                        sel.innerHTML = `<option value="">${t('(Select file)')}</option>` + files.map(f => `<option value="${f}"${f === val ? ' selected' : ''}>${f}</option>`).join('');
+                        const opts = [{ value: '', label: t('(Select file)') }].concat(files.map(f => ({ value: f, label: f, selected: f === val })));
+                        App.setOptions(sel, opts);
                         sel.onchange = () => {
                             const item = sel.closest('.reference-item');
                             const extracted = this.extractTextHint(sel.value);
@@ -223,8 +233,9 @@ const Avatars = {
         const select = document.getElementById('avatar-form').elements.DefaultReferenceId;
         const refs = App.state.currentEditingAvatar.references || [];
         const current = App.getProp(App.state.currentEditingAvatar, 'defaultReferenceId') || 'default';
-        select.innerHTML = refs.length === 0 ? '<option value="default">default</option>' :
-            refs.map(r => `<option value="${r.id}"${r.id === current ? ' selected' : ''}>${r.name || r.id}</option>`).join('');
+        App.setOptions(select, refs.length === 0
+            ? [{ value: 'default', label: 'default', selected: true }]
+            : refs.map(r => ({ value: r.id, label: r.name || r.id, selected: r.id === current })));
     },
 
     extractTextHint(filename) {

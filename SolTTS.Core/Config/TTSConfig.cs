@@ -12,11 +12,27 @@ namespace SolTTS.Core.Config
         // ============================================================
 
         private string _resourcesDir = "resources";
+
+        /// <summary>
+        /// Resolved resource directory (absolute). Serialization uses <see cref="ConfiguredResourcesDir"/>
+        /// so the user's relative path is preserved in config files.
+        /// </summary>
+        [JsonIgnore]
+        [YamlIgnore]
         public string ResourcesDir
         {
             get => Path.IsPathRooted(_resourcesDir)
                 ? _resourcesDir
                 : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, _resourcesDir);
+            set => _resourcesDir = value;
+        }
+
+        /// <summary>Configured (possibly relative) resources directory as written in config files.</summary>
+        [JsonPropertyName("ResourcesDir")]
+        [YamlMember(Alias = "ResourcesDir", ApplyNamingConventions = false)]
+        public string ConfiguredResourcesDir
+        {
+            get => _resourcesDir;
             set => _resourcesDir = value;
         }
 
@@ -414,6 +430,59 @@ namespace SolTTS.Core.Config
         public int PoolCapacity { get; set; } = 1;
 
         /// <summary>
+        /// Maximum number of queued lease waiters (0 = unbounded). When the queue is full,
+        /// <see cref="Core.TtsQueueFullException"/> is thrown and the Web layer returns HTTP 429.
+        /// </summary>
+        public int MaxQueueDepth { get; set; } = 0;
+
+        /// <summary>Optional explicit High-priority queue depth cap (null = derived from MaxQueueDepth).</summary>
+        public int? MaxHighQueueDepth { get; set; }
+
+        /// <summary>Optional explicit Normal-priority queue depth cap (null = derived from MaxQueueDepth).</summary>
+        public int? MaxNormalQueueDepth { get; set; }
+
+        /// <summary>Maximum time in ms to wait for a lease (0 = wait indefinitely). Timeouts map to HTTP 503.</summary>
+        public int QueueTimeoutMs { get; set; } = 0;
+
+        /// <summary>Retry-After value (seconds) advertised on HTTP 429 responses.</summary>
+        public int QueueRetryAfterSeconds { get; set; } = 1;
+
+        /// <summary>Maximum consecutive High-priority grants before a Normal waiter gets a turn.</summary>
+        public int MaxConsecutiveHighPriorityLeases { get; set; } = 4;
+
+        /// <summary>
+        /// Sentence boundary silence inserted between sentences (ms). Default 0 preserves legacy output.
+        /// Upstream recommends 200.
+        /// </summary>
+        public int SentencePauseMs { get; set; } = 0;
+
+        /// <summary>
+        /// Fade-in/out window applied at sentence boundaries (ms). Default 0 preserves legacy output.
+        /// Upstream recommends 10.
+        /// </summary>
+        public int BoundaryFadeMs { get; set; } = 0;
+
+        /// <summary>
+        /// Maximum concurrent BERT inference sessions across pooled engines (0 = automatic).
+        /// </summary>
+        public int BertMaxConcurrency { get; set; } = 0;
+
+        /// <summary>
+        /// Maximum number of batch items processed concurrently by one SDK batch call
+        /// (0 = pool capacity).
+        /// </summary>
+        public int MaxBatchConcurrency { get; set; } = 0;
+
+        /// <summary>
+        /// When enabled, a failed quality check may trigger an automatic engine retry.
+        /// Default false: quality guard only records statistics/logs.
+        /// </summary>
+        public bool QualityGuardAutoRetry { get; set; } = false;
+
+        /// <summary>Maximum number of quality-guard retries on the same sentence.</summary>
+        public int QualityGuardMaxRetries { get; set; } = 1;
+
+        /// <summary>
         /// Whether to reuse memory (shared model Session). Default true.
         /// </summary>
         public bool ReuseMemory { get; set; } = true;
@@ -476,6 +545,24 @@ namespace SolTTS.Core.Config
         /// Whether to enable debug mode. When enabled, detailed inference logs are output.
         /// </summary>
         public bool DebugMode { get; set; } = false;
+
+        /// <summary>API key required for /api/* requests (empty = no authentication). SOLTTS_API_KEY overrides.</summary>
+        public string? TtsApiKey { get; set; }
+
+        /// <summary>API key required for administrative endpoints (empty = fall back to TtsApiKey).</summary>
+        public string? AdminApiKey { get; set; }
+
+        /// <summary>API key required for OpenAI-compatible /v1/* endpoints (empty = fall back to TtsApiKey).</summary>
+        public string? OpenAIApiKey { get; set; }
+
+        /// <summary>Trust X-Forwarded-For/X-Real-IP from trusted proxies when checking loopback-only access.</summary>
+        public bool TrustForwardedHeaders { get; set; } = false;
+
+        /// <summary>Maximum number of simultaneous streaming sessions.</summary>
+        public int MaxStreamSessions { get; set; } = 256;
+
+        /// <summary>Streaming session idle TTL in seconds.</summary>
+        public int StreamSessionTtlSeconds { get; set; } = 300;
 
         public InferenceConfig Inference { get; set; } = new InferenceConfig();
 
@@ -603,10 +690,98 @@ namespace SolTTS.Core.Config
                     return System.Text.Json.JsonSerializer.Deserialize<TTSConfig>(content, options) ?? new TTSConfig();
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not InvalidDataException)
             {
-                Console.WriteLine($"Error loading config from {path}: {ex.Message}, using defaults.");
-                return new TTSConfig();
+                throw new InvalidDataException($"Failed to parse configuration file: {ex.Message}", ex);
+            }
+        }
+
+        /// <summary>
+        /// Validate configuration field ranges. Throws ArgumentException on invalid values.
+        /// </summary>
+        public void ValidateOrThrow()
+        {
+            if (string.IsNullOrWhiteSpace(ResourcesDir))
+                throw new ArgumentException("ResourcesDir must not be empty.");
+            if (PoolCapacity < 1 || PoolCapacity > 64)
+                throw new ArgumentException("PoolCapacity must be between 1 and 64.");
+            if (MaxQueueDepth < 0)
+                throw new ArgumentException("MaxQueueDepth must be >= 0.");
+            if (QueueTimeoutMs < 0)
+                throw new ArgumentException("QueueTimeoutMs must be >= 0.");
+            if (MaxConsecutiveHighPriorityLeases < 1)
+                throw new ArgumentException("MaxConsecutiveHighPriorityLeases must be >= 1.");
+            if (!float.IsFinite(Speed) || Speed < 0.5f || Speed > 2.0f)
+                throw new ArgumentException("Speed must be between 0.5 and 2.0.");
+            if (!float.IsFinite(NoiseScale) || NoiseScale < 0f || NoiseScale > 1.5f)
+                throw new ArgumentException("NoiseScale must be between 0 and 1.5.");
+            if (!float.IsFinite(Temperature) || Temperature <= 0f || Temperature > 3f)
+                throw new ArgumentException("Temperature must be between 0 (exclusive) and 3.");
+            if (TopK < 1 || TopK > 200)
+                throw new ArgumentException("TopK must be between 1 and 200.");
+            if (StreamingChunkSize < 1 || StreamingChunkSize > 400)
+                throw new ArgumentException("StreamingChunkSize must be between 1 and 400.");
+            if (!float.IsFinite(VocoderRetriggerFactor) || VocoderRetriggerFactor < 1.05f || VocoderRetriggerFactor > 8.0f)
+                throw new ArgumentException("VocoderRetriggerFactor must be between 1.05 and 8.0.");
+            if (SentencePauseMs < 0 || SentencePauseMs > 5000)
+                throw new ArgumentException("SentencePauseMs must be between 0 and 5000.");
+            if (BoundaryFadeMs < 0 || BoundaryFadeMs > 200)
+                throw new ArgumentException("BoundaryFadeMs must be between 0 and 200.");
+            if (G2P == null)
+                throw new ArgumentException("G2P configuration is missing.");
+            if (G2P.PriorityMode < 0 || G2P.PriorityMode > 2)
+                throw new ArgumentException("G2P.PriorityMode must be 0, 1, or 2.");
+            if (G2P.Languages != null)
+            {
+                if (G2P.Languages.Count > 2)
+                    throw new ArgumentException("G2P.Languages may contain at most 2 languages.");
+                foreach (var lang in G2P.Languages)
+                {
+                    var l = (lang ?? string.Empty).Trim().ToLowerInvariant();
+                    if (l != "zh" && l != "en" && l != "ja")
+                        throw new ArgumentException($"Unsupported language in G2P.Languages: '{lang}'.");
+                }
+            }
+            if (Inference == null)
+                throw new ArgumentException("Inference configuration is missing.");
+            if (Inference.MaxRetries < 0 || Inference.MaxRetries > 20)
+                throw new ArgumentException("Inference.MaxRetries must be between 0 and 20.");
+            if (EmotionAlpha < 0f || !float.IsFinite(EmotionAlpha) || EmotionAlpha > Core.TtsEngineV1.MaxEmotionAlpha)
+                throw new ArgumentException($"EmotionAlpha must be between 0 and {Core.TtsEngineV1.MaxEmotionAlpha}.");
+            if (MaxStreamSessions < 1)
+                throw new ArgumentException("MaxStreamSessions must be >= 1.");
+            if (StreamSessionTtlSeconds < 1)
+                throw new ArgumentException("StreamSessionTtlSeconds must be >= 1.");
+            if (Avatars != null)
+            {
+                var avatarIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var avatar in Avatars)
+                {
+                    if (avatar == null) throw new ArgumentException("Avatars contains a null entry.");
+                    if (!Core.ResourcePathSecurity.IsValidResourceId(avatar.Id))
+                        throw new ArgumentException($"Invalid avatar id '{avatar.Id}'.");
+                    if (!avatarIds.Add(avatar.Id))
+                        throw new ArgumentException($"Duplicate avatar id '{avatar.Id}'.");
+                    var refIds = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var reference in avatar.References ?? new List<ReferenceAudio>())
+                    {
+                        if (reference == null) throw new ArgumentException($"Avatar '{avatar.Id}' contains a null reference.");
+                        if (!Core.ResourcePathSecurity.IsValidResourceId(reference.Id))
+                            throw new ArgumentException($"Invalid reference id '{reference.Id}' for avatar '{avatar.Id}'.");
+                        if (!refIds.Add(reference.Id))
+                            throw new ArgumentException($"Duplicate reference id '{reference.Id}' for avatar '{avatar.Id}'.");
+                        string audio = reference.AudioPath ?? string.Empty;
+                        if (string.IsNullOrWhiteSpace(audio) || Core.ResourcePathSecurity.IsRootedOrDriveQualified(audio)
+                            || Core.ResourcePathSecurity.HasTraversalSegment(audio) || Core.ResourcePathSecurity.ContainsNullChar(audio))
+                            throw new ArgumentException($"Invalid reference audio path for '{avatar.Id}/{reference.Id}'; paths must be relative and stay inside the avatar references directory.");
+                        if (!string.IsNullOrWhiteSpace(reference.Language))
+                        {
+                            string lang = reference.Language.Trim().ToLowerInvariant();
+                            if (lang is not ("zh" or "en" or "ja" or "jp" or "chs"))
+                                throw new ArgumentException($"Invalid reference language '{reference.Language}' for '{avatar.Id}/{reference.Id}'.");
+                        }
+                    }
+                }
             }
         }
 
@@ -631,22 +806,61 @@ namespace SolTTS.Core.Config
             return Load(_loadedPath);
         }
 
-        public void Save(string path)
+        /// <summary>Serialize this configuration in the format implied by <paramref name="path"/>.</summary>
+        private string SerializeFor(string path)
         {
-            var extension = Path.GetExtension(path).ToLower();
+            var extension = Path.GetExtension(path).ToLowerInvariant();
             if (extension == ".yaml" || extension == ".yml")
             {
                 var serializer = new SerializerBuilder()
                     .WithNamingConvention(PascalCaseNamingConvention.Instance)
                     .Build();
-                var yaml = serializer.Serialize(this);
-                File.WriteAllText(path, yaml);
+                return serializer.Serialize(this);
             }
-            else
+            var options = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
+            return System.Text.Json.JsonSerializer.Serialize(this, options);
+        }
+
+        /// <summary>
+        /// Atomically save the configuration: write to a temp file, verify it parses back,
+        /// back up the previous file, then replace. On any failure the old file is preserved.
+        /// </summary>
+        public void Save(string path)
+        {
+            ValidateOrThrow();
+            var fullPath = Path.GetFullPath(path);
+            var directory = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+            string content = SerializeFor(fullPath);
+            string tempPath = fullPath + ".tmp-" + Guid.NewGuid().ToString("N") + Path.GetExtension(fullPath);
+            string backupPath = fullPath + ".bak";
+            var previousLoadedPath = _loadedPath;
+            try
             {
-                var options = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
-                var json = System.Text.Json.JsonSerializer.Serialize(this, options);
-                File.WriteAllText(path, json);
+                File.WriteAllText(tempPath, content, System.Text.Encoding.UTF8);
+                // Verify the serialized content parses back before touching the live config.
+                var verify = Load(tempPath);
+                verify.ValidateOrThrow();
+
+                bool existed = File.Exists(fullPath);
+                if (existed)
+                    File.Copy(fullPath, backupPath, overwrite: true);
+                try
+                {
+                    File.Move(tempPath, fullPath, overwrite: true);
+                }
+                catch
+                {
+                    if (existed && File.Exists(backupPath))
+                        File.Copy(backupPath, fullPath, overwrite: true);
+                    throw;
+                }
+            }
+            finally
+            {
+                _loadedPath = previousLoadedPath;
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
             }
         }
 

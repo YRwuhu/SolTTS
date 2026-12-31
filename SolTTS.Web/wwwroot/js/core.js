@@ -15,6 +15,47 @@ const App = {
         lastConverterRefsDir: null
     },
 
+    // Safe DOM construction helpers (never assign raw HTML strings from dynamic data)
+    el(tag, attrs, children) {
+        const node = document.createElement(tag);
+        if (attrs) {
+            for (const [k, v] of Object.entries(attrs)) {
+                if (v === undefined || v === null) continue;
+                if (k === 'class' || k === 'className') node.className = v;
+                else if (k === 'text') node.textContent = v;
+                else if (k === 'dataset') Object.assign(node.dataset, v);
+                else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
+                else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
+                else node.setAttribute(k, v);
+            }
+        }
+        const list = children === undefined ? [] : (Array.isArray(children) ? children : [children]);
+        for (const child of list) {
+            if (child === undefined || child === null) continue;
+            node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+        }
+        return node;
+    },
+
+    clear(node) {
+        if (!node) return;
+        while (node.firstChild) node.removeChild(node.firstChild);
+    },
+
+    setOptions(select, options) {
+        this.clear(select);
+        let selectedValue = null;
+        for (const opt of options) {
+            const el = document.createElement('option');
+            el.value = opt.value == null ? '' : String(opt.value);
+            el.textContent = opt.label == null ? '' : String(opt.label);
+            if (opt.disabled) el.disabled = true;
+            if (opt.selected) selectedValue = el.value;
+            select.appendChild(el);
+        }
+        if (selectedValue !== null) select.value = selectedValue;
+    },
+
     // Case-insensitive property accessor
     getProp(obj, propName) {
         if (!obj || !propName) return undefined;

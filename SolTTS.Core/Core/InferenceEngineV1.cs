@@ -89,7 +89,7 @@ namespace SolTTS.Core.Core
             }
         }
 
-        // V2ProPlus components
+        // GPT-SoVITS model components (V1 ONNX engine)
         private InferenceSession? _promptEncoder;
         private InferenceSession? _hubert;
         private InferenceSession? _svModel; // Speaker Verification
@@ -176,16 +176,19 @@ namespace SolTTS.Core.Core
             {
                 try
                 {
-                    return new InferenceSession(modelPath, GetSessionOptions(config, useCoreML: true));
+                    using var coreMlOptions = GetSessionOptions(config, useCoreML: true);
+                    return new InferenceSession(modelPath, coreMlOptions);
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"⚠️ [CoreML] Compilation failed for model '{Path.GetFileName(modelPath)}', falling back to CPU: {ex.Message}");
+                    DebugLog($"⚠️ [CoreML] Compilation failed for model '{Path.GetFileName(modelPath)}', falling back to CPU: {ex.Message}");
                     // CoreML compilation failed; fall back to pure CPU
-                    return new InferenceSession(modelPath, GetSessionOptions(config, useCoreML: false));
+                    using var cpuOptions = GetSessionOptions(config, useCoreML: false);
+                    return new InferenceSession(modelPath, cpuOptions);
                 }
             }
-            return new InferenceSession(modelPath, GetSessionOptions(config));
+            using var sessionOptions = GetSessionOptions(config);
+            return new InferenceSession(modelPath, sessionOptions);
         }
 
         /// <summary>
@@ -266,7 +269,6 @@ namespace SolTTS.Core.Core
         {
             _config = config;
             this.DebugMode = config.DebugMode;
-            var opt = GetSessionOptions(config);
 
             // The two native-KV-layout decoders must be used together: they are the
             // only pair whose cache layouts match, and the decode loop hands the
@@ -393,11 +395,16 @@ namespace SolTTS.Core.Core
         {
             if (!config.UseStageDecoderLoopModel) return null;
 
-            string path = Path.Combine(modelDir, "t2s_stage_decoder_loop.onnx");
-            if (!File.Exists(path))
+            // The loop decoder must use the same KV layout as the first-stage decoder it consumes.
+            string kvLoopPath = Path.Combine(modelDir, "t2s_stage_decoder_loop_kvlayout.onnx");
+            string plainLoopPath = Path.Combine(modelDir, "t2s_stage_decoder_loop.onnx");
+            string? path = UseNativeKvLayoutDecoders
+                ? (File.Exists(kvLoopPath) ? kvLoopPath : null)
+                : plainLoopPath;
+            if (path == null || !File.Exists(path))
             {
                 if (config.DebugMode)
-                    Console.WriteLine($"[StageDecoder] Loop model not found, falling back to the per-token path: {path}");
+                    Console.WriteLine("[StageDecoder] Compatible Loop model not found for the active KV layout; falling back to the per-token path.");
                 return null;
             }
 
@@ -453,9 +460,9 @@ namespace SolTTS.Core.Core
             if (dim1 == 768)
             {
                 var arr = tensor.ToArray();
-                Console.WriteLine($"[Hubert] Output shape: [1, {dim1}, {dim2}] (direct)");
-                if (arr.Length > 5)
-                    Console.WriteLine($"[Hubert] First 5: {string.Join(", ", arr.Take(5))}");
+                DebugLog($"[Hubert] Output shape: [1, {dim1}, {dim2}] (direct)");
+                if (DebugMode && arr.Length > 5)
+                    DebugLog($"[Hubert] First 5: {string.Join(", ", arr.Take(5))}");
                 return arr;
             }
 
@@ -482,10 +489,10 @@ namespace SolTTS.Core.Core
             float mean = sum / transposed.Length;
             float std = (float)Math.Sqrt(sumSq / transposed.Length - mean * mean);
 
-            Console.WriteLine($"[Hubert] Output mean={mean}, std={std}");
-            Console.WriteLine($"[Hubert] Output shape: [1, {C}, {T}]");
-            if (transposed.Length > 5)
-                Console.WriteLine($"[Hubert] First 5: {string.Join(", ", transposed.Take(5))}");
+            DebugLog($"[Hubert] Output mean={mean}, std={std}");
+            DebugLog($"[Hubert] Output shape: [1, {C}, {T}]");
+            if (DebugMode && transposed.Length > 5)
+                DebugLog($"[Hubert] First 5: {string.Join(", ", transposed.Take(5))}");
 
             return transposed;
         }
@@ -510,7 +517,7 @@ namespace SolTTS.Core.Core
             var audioTensor = new DenseTensor<float>(audio32k, new[] { 1, audio32k.Length });
             var svTensor = new DenseTensor<float>(svEmb, new[] { 1, svEmb.Length });
 
-            Console.WriteLine($"[PromptEncoder] svEmb length: {svEmb.Length}");
+            DebugLog($"[PromptEncoder] svEmb length: {svEmb.Length}");
             var inputs = new List<NamedOnnxValue>
             {
                 NamedOnnxValue.CreateFromTensor("ref_audio", audioTensor),
@@ -521,11 +528,14 @@ namespace SolTTS.Core.Core
             // Output [0]: ge, [1]: ge_advanced
             var ge = results[0].AsTensor<float>().ToArray();
             var geAdvanced = results[1].AsTensor<float>().ToArray();
-            Console.WriteLine($"[PromptEncoder] ge length: {ge.Length}, geAdvanced length: {geAdvanced.Length}");
+            DebugLog($"[PromptEncoder] ge length: {ge.Length}, geAdvanced length: {geAdvanced.Length}");
             return (ge, geAdvanced);
         }
 
         public long[] RunT2S(long[] textSeq, float[,] textBert, long[] refSeq, float[,] refBert, float[] sslContent, PhoneLanguage[]? languageTags = null, TtsOptions? options = null)
+            => RunT2S(textSeq, textBert, refSeq, refBert, sslContent, languageTags, options, CancellationToken.None);
+
+        public long[] RunT2S(long[] textSeq, float[,] textBert, long[] refSeq, float[,] refBert, float[] sslContent, PhoneLanguage[]? languageTags, TtsOptions? options, CancellationToken cancellationToken)
         {
             float[] refBertFlat = Flatten(refBert);
             float[] textBertFlat = Flatten(textBert);
@@ -534,7 +544,7 @@ namespace SolTTS.Core.Core
                 return RunT2S(
                     textSeq, textBertFlat, textBert.GetLength(0),
                     refSeq, refBertFlat, refBert.GetLength(0),
-                    sslContent, languageTags, options);
+                    sslContent, languageTags, options, cancellationToken);
             }
             finally
             {
@@ -544,7 +554,11 @@ namespace SolTTS.Core.Core
         }
 
         public long[] RunT2S(long[] textSeq, float[] textBertFlat, int textBertRows, long[] refSeq, float[] refBertFlat, int refBertRows, float[] sslContent, PhoneLanguage[]? languageTags = null, TtsOptions? options = null)
+            => RunT2S(textSeq, textBertFlat, textBertRows, refSeq, refBertFlat, refBertRows, sslContent, languageTags, options, CancellationToken.None);
+
+        public long[] RunT2S(long[] textSeq, float[] textBertFlat, int textBertRows, long[] refSeq, float[] refBertFlat, int refBertRows, float[] sslContent, PhoneLanguage[]? languageTags, TtsOptions? options, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             options = ApplyConfig(options);
             var phaseSw = PerfStats.Enabled ? System.Diagnostics.Stopwatch.StartNew() : null;
             int stageSteps = 0;
@@ -613,6 +627,7 @@ namespace SolTTS.Core.Core
                 List<long> generatedTokens = new List<long>();
                 int maxRetries = options.MaxRetries!.Value;
                 int retryCount = 0;
+                int qualityRetryCount = 0;
                 int eosFirstTokenCount = 0;
                 const int maxEosFirstTokenRetries = 12;
                 long[] lastGoodTokens = Array.Empty<long>();
@@ -621,6 +636,7 @@ namespace SolTTS.Core.Core
 
                 while (retryCount < maxRetries)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     generatedTokens.Clear();
 
                     // --- A. Run First Stage Decoder ---
@@ -631,6 +647,7 @@ namespace SolTTS.Core.Core
                      NamedOnnxValue.CreateFromTensor("prompts", prompts)
                  };
 
+                    cancellationToken.ThrowIfCancellationRequested();
                     using var firstStageResults = _firstStageDecoder.Run(firstStageInputs);
                     var firstIdx = DecoderOutputIndices.Resolve(ref _firstStageOutIdx, firstStageResults, hasStop: false);
 
@@ -715,6 +732,7 @@ namespace SolTTS.Core.Core
                     {
                         for (int i = 0; i < 500; i++)
                         {
+                            cancellationToken.ThrowIfCancellationRequested();
                             stageInputs.Clear();
                             stageInputs.Add(NamedOnnxValue.CreateFromTensor("iy", currentYTensor));
                             stageInputs.Add(NamedOnnxValue.CreateFromTensor("iy_emb", currentYEmbTensor));
@@ -761,6 +779,19 @@ namespace SolTTS.Core.Core
                     // Use the dynamic threshold: success when the generated token count meets expectations
                     if (generatedTokens.Count >= minExpectedTokens)
                     {
+                        var quality = QualityGuard.CheckTokens(generatedTokens);
+                        if (quality.TokenLoopDetected)
+                        {
+                            Console.WriteLine($"[QualityGuard] Token loop detected in T2S output: {quality.Reason}");
+                            int maxQualityRetries = _config?.QualityGuardMaxRetries ?? 1;
+                            if (_config?.QualityGuardAutoRetry == true && qualityRetryCount < maxQualityRetries && retryCount + 1 < maxRetries)
+                            {
+                                qualityRetryCount++;
+                                PerfStats.AddQualityRetry();
+                                retryCount++;
+                                continue;
+                            }
+                        }
                         success = true;
                         break;
                     }
@@ -829,6 +860,7 @@ namespace SolTTS.Core.Core
         /// <param name="geAdvanced">Optional: Prompt Encoder ge_advanced output</param>
         /// <param name="chunkSize">Token count between audio callbacks</param>
         /// <param name="onAudioChunk">Audio chunk callback (32kHz sample rate)</param>
+        [Obsolete("Legacy streaming path retained for compatibility; use RunT2SStreamingTokens with the V1 streaming pipeline instead.")]
         public void RunT2SStreaming(
             long[] textSeq, float[,] textBert,
             long[] refSeq, float[,] refBert, float[] sslContent,
@@ -1011,6 +1043,18 @@ namespace SolTTS.Core.Core
             Action? onRetry = null,
             PhoneLanguage[]? languageTags = null,  // languageTags added
             TtsOptions? options = null)
+            => RunT2SStreamingTokens(textSeq, textBert, refSeq, refBert, sslContent, chunkSize,
+                onTokenChunk, onRetry, languageTags, options, CancellationToken.None);
+
+        public void RunT2SStreamingTokens(
+            long[] textSeq, float[,] textBert,
+            long[] refSeq, float[,] refBert, float[] sslContent,
+            int chunkSize,
+            Action<long[], bool> onTokenChunk,
+            Action? onRetry,
+            PhoneLanguage[]? languageTags,
+            TtsOptions? options,
+            CancellationToken cancellationToken)
         {
             float[] refBertFlat = Flatten(refBert);
             float[] textBertFlat = Flatten(textBert);
@@ -1019,7 +1063,7 @@ namespace SolTTS.Core.Core
                 RunT2SStreamingTokens(
                     textSeq, textBertFlat, textBert.GetLength(0),
                     refSeq, refBertFlat, refBert.GetLength(0),
-                    sslContent, chunkSize, onTokenChunk, onRetry, languageTags, options);
+                    sslContent, chunkSize, onTokenChunk, onRetry, languageTags, options, cancellationToken);
             }
             finally
             {
@@ -1036,7 +1080,20 @@ namespace SolTTS.Core.Core
             Action? onRetry = null,
             PhoneLanguage[]? languageTags = null,  // languageTags added
             TtsOptions? options = null)
+            => RunT2SStreamingTokens(textSeq, textBertFlat, textBertRows, refSeq, refBertFlat, refBertRows, sslContent,
+                chunkSize, onTokenChunk, onRetry, languageTags, options, CancellationToken.None);
+
+        public void RunT2SStreamingTokens(
+            long[] textSeq, float[] textBertFlat, int textBertRows,
+            long[] refSeq, float[] refBertFlat, int refBertRows, float[] sslContent,
+            int chunkSize,
+            Action<long[], bool> onTokenChunk,
+            Action? onRetry,
+            PhoneLanguage[]? languageTags,
+            TtsOptions? options,
+            CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             options = ApplyConfig(options);
             if (_t2sEncoder == null || _firstStageDecoder == null || _stageDecoder == null)
                 throw new InvalidOperationException("T2S models not loaded.");
@@ -1059,6 +1116,7 @@ namespace SolTTS.Core.Core
                 int minExpectedTokens = CalculateMinExpectedTokens(textSeq, languageTags, options);
                 int maxRetries = options.MaxRetries!.Value;
                 int retryCount = 0;
+                int qualityRetryCount = 0;
                 bool success = false;
 
                 // A first token of EOS is sampling noise (in-graph RandomNormalLike) and is not charged to the
@@ -1072,6 +1130,7 @@ namespace SolTTS.Core.Core
 
                 while (retryCount < maxRetries)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     // Notify the caller to clear tokens from the previous failed attempt on retry
                     if (retryCount > 0)
                     {
@@ -1134,12 +1193,15 @@ namespace SolTTS.Core.Core
 
                     if (_stageDecoderLoop != null)
                     {
+                        try
+                        {
                         // Merged decoding (streaming batches): each Run advances chunkSize steps and feeds the KV
                         // back into the next call, preserving chunked output while merging chunkSize Runs into 1.
                         var batchInputs = new List<NamedOnnxValue>(4 + KvLayerCount * 2);
                         int stepBudget = 500;
                         while (stepBudget > 0)
                         {
+                            cancellationToken.ThrowIfCancellationRequested();
                             int trip = Math.Min(chunkSize, stepBudget);
                             batchInputs.Clear();
                             batchInputs.Add(NamedOnnxValue.CreateFromTensor("loop_max_steps",
@@ -1200,6 +1262,12 @@ namespace SolTTS.Core.Core
 
                             if (isEOS) break;
                         }
+                        }
+                        finally
+                        {
+                            activeResults?.Dispose();
+                            activeResults = null;
+                        }
                     }
                     else
                     {
@@ -1210,6 +1278,7 @@ namespace SolTTS.Core.Core
                     {
                         for (int i = 0; i < 500; i++)
                         {
+                            cancellationToken.ThrowIfCancellationRequested();
                             stageInputs.Clear();
                             stageInputs.Add(NamedOnnxValue.CreateFromTensor("iy", currentYTensor));
                             stageInputs.Add(NamedOnnxValue.CreateFromTensor("iy_emb", currentYEmbTensor));
@@ -1280,6 +1349,20 @@ namespace SolTTS.Core.Core
 
                         if (generatedTokens.Count >= minExpectedTokens)
                         {
+                            var quality = QualityGuard.CheckTokens(generatedTokens);
+                            if (quality.TokenLoopDetected)
+                            {
+                                Console.WriteLine($"[QualityGuard] Token loop detected in streaming T2S output: {quality.Reason}");
+                                int maxQualityRetries = _config?.QualityGuardMaxRetries ?? 1;
+                                if (_config?.QualityGuardAutoRetry == true && qualityRetryCount < maxQualityRetries && retryCount + 1 < maxRetries)
+                                {
+                                    qualityRetryCount++;
+                                    PerfStats.AddQualityRetry();
+                                    retryCount++;
+                                    onRetry?.Invoke();
+                                    continue;
+                                }
+                            }
                             success = true;
                             break;
                         }
@@ -1325,7 +1408,11 @@ namespace SolTTS.Core.Core
 
 
         public float[] RunVocoder(long[] textSeq, long[] predSemantic, float[] refAudio32k, out int audioLength, float[]? ge = null, float[]? geAdvanced = null, float speed = 1.0f)
+            => RunVocoder(textSeq, predSemantic, refAudio32k, out audioLength, ge, geAdvanced, speed, CancellationToken.None);
+
+        public float[] RunVocoder(long[] textSeq, long[] predSemantic, float[] refAudio32k, out int audioLength, float[]? ge, float[]? geAdvanced, float speed, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var phaseSw = PerfStats.Enabled ? System.Diagnostics.Stopwatch.StartNew() : null;
             audioLength = 0;
             if (_vocoder == null) throw new InvalidOperationException("Vocoder not loaded.");
@@ -1356,6 +1443,7 @@ namespace SolTTS.Core.Core
                     vocoderInputs.Add(NamedOnnxValue.CreateFromTensor("ref_audio", new DenseTensor<float>(refAudio32k, new[] { 1, refAudio32k.Length })));
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 using var results = _vocoder.Run(vocoderInputs);
                 var audioTensor = (DenseTensor<float>)results.First().AsTensor<float>();
 
@@ -1457,29 +1545,55 @@ namespace SolTTS.Core.Core
 
         private TtsOptions ApplyConfig(TtsOptions? options)
         {
-            options ??= TtsOptions.Default;
+            // Never mutate the caller's options instance: it may be shared across concurrent requests
+            // or with the SDK defaults. Always return a per-call copy with resolved defaults.
+            var resolved = CloneOptions(options);
             if (_config == null)
             {
-                options.DebugMode ??= false;
-                options.MaxRetries ??= 3;
-                options.MinTokenMultiplierChinese ??= 2.1f;
-                options.MinTokenMultiplierJapanese ??= 2.0f;
-                options.MinTokenMultiplierEnglish ??= 1.3f;
-                options.MinTokenMultiplierOther ??= 0.5f;
-                return options;
+                resolved.DebugMode ??= false;
+                resolved.MaxRetries ??= 3;
+                resolved.MinTokenMultiplierChinese ??= 2.1f;
+                resolved.MinTokenMultiplierJapanese ??= 2.0f;
+                resolved.MinTokenMultiplierEnglish ??= 1.3f;
+                resolved.MinTokenMultiplierOther ??= 0.5f;
+                return resolved;
             }
 
-            options.DebugMode ??= _config.DebugMode;
-            options.MaxRetries ??= _config.Inference.MaxRetries;
-            options.MinTokenMultiplierChinese ??= _config.Inference.MinTokenMultiplierChinese;
-            options.MinTokenMultiplierJapanese ??= _config.Inference.MinTokenMultiplierJapanese;
-            options.MinTokenMultiplierEnglish ??= _config.Inference.MinTokenMultiplierEnglish;
-            options.MinTokenMultiplierOther ??= _config.Inference.MinTokenMultiplierOther;
+            resolved.DebugMode ??= _config.DebugMode;
+            resolved.MaxRetries ??= _config.Inference.MaxRetries;
+            resolved.MinTokenMultiplierChinese ??= _config.Inference.MinTokenMultiplierChinese;
+            resolved.MinTokenMultiplierJapanese ??= _config.Inference.MinTokenMultiplierJapanese;
+            resolved.MinTokenMultiplierEnglish ??= _config.Inference.MinTokenMultiplierEnglish;
+            resolved.MinTokenMultiplierOther ??= _config.Inference.MinTokenMultiplierOther;
+            return resolved;
+        }
 
-            // Sync the DebugMode instance state so DebugLog works
-            this.DebugMode = options.DebugMode.Value;
-
-            return options;
+        private static TtsOptions CloneOptions(TtsOptions? source)
+        {
+            if (source == null) return new TtsOptions();
+            return new TtsOptions
+            {
+                Speed = source.Speed,
+                NoiseScale = source.NoiseScale,
+                Temperature = source.Temperature,
+                TopK = source.TopK,
+                StreamingChunkSize = source.StreamingChunkSize,
+                VocoderRetriggerFactor = source.VocoderRetriggerFactor,
+                AvatarId = source.AvatarId,
+                ReferenceId = source.ReferenceId,
+                EmotionId = source.EmotionId,
+                EmotionAlpha = source.EmotionAlpha,
+                G2PPriorityMode = source.G2PPriorityMode,
+                MaxRetries = source.MaxRetries,
+                MinTokenMultiplierChinese = source.MinTokenMultiplierChinese,
+                MinTokenMultiplierJapanese = source.MinTokenMultiplierJapanese,
+                MinTokenMultiplierEnglish = source.MinTokenMultiplierEnglish,
+                MinTokenMultiplierOther = source.MinTokenMultiplierOther,
+                DebugMode = source.DebugMode,
+                Languages = source.Languages != null ? new List<string>(source.Languages) : null,
+                SentencePauseMs = source.SentencePauseMs,
+                BoundaryFadeMs = source.BoundaryFadeMs
+            };
         }
     }
 }

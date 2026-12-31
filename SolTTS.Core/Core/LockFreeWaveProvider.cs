@@ -38,6 +38,14 @@ namespace SolTTS.Core.Core
         public long PaddingBytes => Volatile.Read(ref _paddingBytes);
         private long _paddingBytes;
 
+        /// <summary>Total bytes dropped because the ring buffer was full (producer overflow).</summary>
+        public long DroppedBytes => Volatile.Read(ref _droppedBytes);
+        private long _droppedBytes;
+
+        /// <summary>Number of AddSamples calls that dropped audio because the buffer was full.</summary>
+        public long DroppedChunks => Volatile.Read(ref _droppedChunks);
+        private long _droppedChunks;
+
         public int BufferedBytes
         {
             get
@@ -57,7 +65,12 @@ namespace SolTTS.Core.Core
             long writePos = _writePosition; 
             long readPos = Volatile.Read(ref _readPosition);
 
-            if (writePos - readPos + count > _bufferSize) return;
+            if (writePos - readPos + count > _bufferSize)
+            {
+                Interlocked.Add(ref _droppedBytes, count);
+                Interlocked.Increment(ref _droppedChunks);
+                return;
+            }
 
             int writeOffset = (int)(writePos % _bufferSize);
             int firstChunk = Math.Min(count, _bufferSize - writeOffset);
@@ -88,7 +101,7 @@ namespace SolTTS.Core.Core
             {
                 int padding = count - toRead;
                 buffer.AsSpan(offset + toRead, padding).Clear();
-                Volatile.Write(ref _paddingBytes, padding);
+                Interlocked.Add(ref _paddingBytes, padding);
                 return count;
             }
 
@@ -133,6 +146,9 @@ namespace SolTTS.Core.Core
             _writePosition = 0;
             _readPosition = 0;
             _buffer.AsSpan().Clear();
+            Interlocked.Exchange(ref _paddingBytes, 0);
+            Interlocked.Exchange(ref _droppedBytes, 0);
+            Interlocked.Exchange(ref _droppedChunks, 0);
         }
 
         public void Dispose()

@@ -40,23 +40,24 @@ public sealed class EmotionAlphaMultiplierTests
     [Theory]
     [InlineData(".yaml")]
     [InlineData(".json")]
-    public void LegacyV2FieldsAreIgnoredAndRemovedOnSave(string extension)
+    public void ConfigRoundTripPreservesAvatarAndV1Settings(string extension)
     {
         var directory = CreateTempDirectory();
         try
         {
-            var inputPath = Path.Combine(directory, "legacy" + extension);
+            var inputPath = Path.Combine(directory, "input" + extension);
             var outputPath = Path.Combine(directory, "saved" + extension);
             var content = extension == ".yaml"
-                ? "UseEngineV2: true\nAvatars:\n- Id: atri\n  UseEngineV2: true\n  References: []\n"
-                : "{\"UseEngineV2\":true,\"Avatars\":[{\"Id\":\"atri\",\"UseEngineV2\":true,\"References\":[]}]}";
+                ? "Avatars:\n- Id: atri\n  References: []\nPoolCapacity: 2\n"
+                : "{\"Avatars\":[{\"Id\":\"atri\",\"References\":[]}],\"PoolCapacity\":2}";
             File.WriteAllText(inputPath, content);
 
             var config = TTSConfig.Load(inputPath);
             config.Save(outputPath);
+            var reloaded = TTSConfig.Load(outputPath);
 
-            Assert.Contains(config.Avatars, avatar => avatar.Id == "atri");
-            Assert.DoesNotContain("UseEngineV2", File.ReadAllText(outputPath), StringComparison.Ordinal);
+            Assert.Contains(reloaded.Avatars, avatar => avatar.Id == "atri");
+            Assert.Equal(2, reloaded.PoolCapacity);
         }
         finally
         {

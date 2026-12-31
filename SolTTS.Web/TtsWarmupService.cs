@@ -15,7 +15,7 @@ namespace SolTTS.Web
         public async Task StartAsync(CancellationToken cancellationToken)
         {
             Console.WriteLine("[SolTTS] Starting SDK Initialization...");
-            await _sdk.InitializeAsync();
+            await _sdk.InitializeAsync(cancellationToken);
             Console.WriteLine("[SolTTS] SDK Initialized Successfully.");
         }
 
