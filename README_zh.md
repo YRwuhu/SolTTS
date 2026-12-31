@@ -1,12 +1,33 @@
-# SolTTS
-
 <p align="center">
-  <img src="images/banner.png" alt="SolTTS" width="640">
+  <img src="images/banner.png" alt="SolTTS – Local Voice. Your Expression." width="720">
 </p>
 
-[English](README.md) | 简体中文
+<p align="center">
+  <a href="#快速开始"><strong>快速开始</strong></a>
+  &nbsp; · &nbsp;
+  <a href="docs/ARCHITECTURE.md"><strong>文档</strong></a>
+  &nbsp; · &nbsp;
+  <a href="docs/API.md"><strong>API</strong></a>
+  &nbsp; · &nbsp;
+  <a href="https://github.com/YRwuhu/SolTTS/releases"><strong>发布版本</strong></a>
+</p>
 
-SolTTS 是一个基于 **ONNX Runtime 和 .NET 10** 的自托管语音合成引擎，仅包含单一 V1 推理引擎（`TtsEngineV1` / `InferenceEngineV1`）。它直接运行转换后的 GPT-SoVITS ONNX 模型，推理阶段不依赖 Python，并提供 WebUI、HTTP API、OpenAI 兼容 API、批处理 API、命令行工具和可嵌入的 C# SDK。
+<p align="center">
+  <a href="https://github.com/YRwuhu/SolTTS/releases/latest"><img src="https://img.shields.io/github/v/release/YRwuhu/SolTTS?color=76bad9" alt="Release"></a>
+  <a href="https://dotnet.microsoft.com/download"><img src="https://img.shields.io/badge/.NET-10.0-512BD4" alt=".NET 10"></a>
+  <a href="https://github.com/YRwuhu/SolTTS/releases"><img src="https://img.shields.io/github/downloads/YRwuhu/SolTTS/total?color=76bad9" alt="Downloads"></a>
+  <a href="https://github.com/YRwuhu/SolTTS/blob/master/LICENSE"><img src="https://img.shields.io/github/license/YRwuhu/SolTTS?color=green" alt="License"></a>
+  <a href="https://deepwiki.com/YRwuhu/SolTTS"><img src="https://img.shields.io/badge/Ask-DeepWiki-007ec6" alt="Ask DeepWiki"></a>
+</p>
+
+---
+
+<p align="center">SolTTS 是一个基于 <strong>ONNX Runtime 和 .NET 10</strong> 的自托管语音合成引擎，仅包含单一 V1 推理引擎。它直接运行转换后的 GPT-SoVITS ONNX 模型，推理阶段不依赖 Python，并提供 WebUI、HTTP API、OpenAI 兼容 API、批处理 API、命令行工具和可嵌入的 C# SDK。</p>
+
+<p align="center">
+  <a href="./README_zh.md">简体中文</a> ·
+  <a href="./README_EN.md">English</a>
+</p>
 
 ## 界面
 

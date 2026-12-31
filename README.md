@@ -1,12 +1,33 @@
-# SolTTS
-
 <p align="center">
-  <img src="images/banner.png" alt="SolTTS" width="640">
+  <img src="images/banner.png" alt="SolTTS – Local Voice. Your Expression." width="720">
 </p>
 
-English | [简体中文](README_zh.md)
+<p align="center">
+  <a href="#quick-start"><strong>Quick Start</strong></a>
+  &nbsp; · &nbsp;
+  <a href="docs/ARCHITECTURE.md"><strong>Documentation</strong></a>
+  &nbsp; · &nbsp;
+  <a href="docs/API.md"><strong>API</strong></a>
+  &nbsp; · &nbsp;
+  <a href="https://github.com/YRwuhu/SolTTS/releases"><strong>Releases</strong></a>
+</p>
 
-SolTTS is a self-hosted text-to-speech engine built on **ONNX Runtime and .NET 10**, with a single V1 inference engine (`TtsEngineV1` / `InferenceEngineV1`). It runs converted GPT-SoVITS ONNX models with no Python runtime dependency for inference, and ships with a WebUI, HTTP API, OpenAI-compatible API, batch API, CLI, and embeddable C# SDK.
+<p align="center">
+  <a href="https://github.com/YRwuhu/SolTTS/releases/latest"><img src="https://img.shields.io/github/v/release/YRwuhu/SolTTS?color=76bad9" alt="Release"></a>
+  <a href="https://dotnet.microsoft.com/download"><img src="https://img.shields.io/badge/.NET-10.0-512BD4" alt=".NET 10"></a>
+  <a href="https://github.com/YRwuhu/SolTTS/releases"><img src="https://img.shields.io/github/downloads/YRwuhu/SolTTS/total?color=76bad9" alt="Downloads"></a>
+  <a href="https://github.com/YRwuhu/SolTTS/blob/master/LICENSE"><img src="https://img.shields.io/github/license/YRwuhu/SolTTS?color=green" alt="License"></a>
+  <a href="https://deepwiki.com/YRwuhu/SolTTS"><img src="https://img.shields.io/badge/Ask-DeepWiki-007ec6" alt="Ask DeepWiki"></a>
+</p>
+
+---
+
+<p align="center">SolTTS is a self-hosted text-to-speech engine built on <strong>ONNX Runtime and .NET 10</strong>, with a single V1 inference engine. It runs converted GPT-SoVITS ONNX models with no Python runtime dependency for inference, and ships with a WebUI, HTTP API, OpenAI-compatible API, batch API, CLI, and embeddable C# SDK.</p>
+
+<p align="center">
+  <a href="./README_zh.md">简体中文</a> ·
+  <a href="./README_EN.md">English</a>
+</p>
 
 ## Interface
 
