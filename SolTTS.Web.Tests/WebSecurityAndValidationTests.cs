@@ -33,6 +33,10 @@ namespace SolTTS.Web.Tests
                 await Task.Yield();
                 cancellationToken.ThrowIfCancellationRequested();
                 yield return new[] { 0.1f, 0.2f };
+                await Task.Yield();
+                yield return new[] { 0.3f, 0.4f, 0.5f };
+                await Task.Yield();
+                yield return new[] { 0.6f };
             }
             public void Dispose() { }
         }
@@ -283,6 +287,49 @@ namespace SolTTS.Web.Tests
                 sdk.Dispose();
                 Directory.Delete(root, true);
             }
+        }
+
+        [Fact]
+        public async Task StreamingEndpointsWriteEveryChunkNotJustTheFirst()
+        {
+            var (sdk, cfg, root) = CreateSdk();
+            try
+            {
+                var manager = new StreamSessionManager(sdk);
+                var controller = new TtsController(sdk, manager,
+                    new ConverterJobManager(sdk, NullLogger<ConverterJobManager>.Instance),
+                    new FfmpegService(), NullLogger<TtsController>.Instance);
+                var context = new DefaultHttpContext();
+                var body = new MemoryStream();
+                context.Response.Body = body;
+                controller.ControllerContext = new ControllerContext { HttpContext = context };
+
+                await controller.PredictStream("hello", avatarId: "atri");
+                var floats = ReadFloats(body.ToArray());
+                Assert.Equal(new[] { 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f }, floats);
+
+                var created = manager.CreateSessionWithToken("hello", "atri", null, 1f, 0.35f, 1f, 15, 22, null, null);
+                var ctx2 = new DefaultHttpContext();
+                var body2 = new MemoryStream();
+                ctx2.Response.Body = body2;
+                ctx2.Request.QueryString = new QueryString($"?token={Uri.EscapeDataString(created.Token)}");
+                controller.ControllerContext = new ControllerContext { HttpContext = ctx2 };
+                await controller.GetStream(created.SessionId, created.Token);
+                Assert.Equal(new[] { 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f }, ReadFloats(body2.ToArray()));
+                Assert.Equal(0, manager.ActiveCount);
+            }
+            finally
+            {
+                sdk.Dispose();
+                Directory.Delete(root, true);
+            }
+        }
+
+        private static float[] ReadFloats(byte[] bytes)
+        {
+            var result = new float[bytes.Length / 4];
+            Buffer.BlockCopy(bytes, 0, result, 0, result.Length * 4);
+            return result;
         }
 
         [Fact]

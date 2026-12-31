@@ -140,12 +140,14 @@ namespace SolTTS.Web.Controllers
             try
             {
                 float[]? chunk = enumerator.Current;
-                do
+                while (true)
                 {
                     if (HttpContext.RequestAborted.IsCancellationRequested) break;
                     await pcmWriter.WriteAsync(Response.Body, chunk, HttpContext.RequestAborted);
                     await Response.Body.FlushAsync(HttpContext.RequestAborted);
-                } while (await enumerator.MoveNextAsync());
+                    if (!await enumerator.MoveNextAsync()) break;
+                    chunk = enumerator.Current;
+                }
             }
             catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
             {
@@ -262,11 +264,13 @@ namespace SolTTS.Web.Controllers
                 try
                 {
                     float[]? chunk = enumerator.Current;
-                    do
+                    while (true)
                     {
                         await pcmWriter.WriteAsync(Response.Body, chunk, ct);
                         await Response.Body.FlushAsync(ct);
-                    } while (await enumerator.MoveNextAsync());
+                        if (!await enumerator.MoveNextAsync()) break;
+                        chunk = enumerator.Current;
+                    }
                     _sessionManager.CompleteSession(sessionId);
                 }
                 catch (OperationCanceledException)

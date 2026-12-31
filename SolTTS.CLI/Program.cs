@@ -1087,7 +1087,7 @@ namespace SolTTS.CLI
 
         static void PrintBanner()
         {
-            var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.5.0";
+            var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.5.1";
             Console.ForegroundColor = ConsoleColor.Blue;
             Console.WriteLine(" ____        _     _____ _____ ____ ");
             Console.WriteLine("/ ___|  ___ | |   |_   _|_   _/ ___|");

@@ -11,7 +11,7 @@
 
 set -e
 
-VERSION="${1:-v$(tr -d '[:space:]' < VERSION 2>/dev/null || echo 1.5.0)}"
+VERSION="${1:-v$(tr -d '[:space:]' < VERSION 2>/dev/null || echo 1.5.1)}"
 
 OUTPUT_DIR="${2:-releases}"
 APP_NAME="SolTTS"

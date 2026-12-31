@@ -5,7 +5,7 @@
 
 VERSION="v$(tr -d '[:space:]' < VERSION)"
 
-[ "$VERSION" = "v" ] && VERSION="v1.5.0"
+[ "$VERSION" = "v" ] && VERSION="v1.5.1"
 RELEASE_DIR="releases"
 
 mkdir -p "$RELEASE_DIR"
